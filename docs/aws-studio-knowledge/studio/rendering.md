@@ -276,8 +276,8 @@ error in the viewed environment keeps its full name at full opacity at every zoo
 the zoom slot and caption fade, wins overlaps with other names, and may cover neighbouring
 buildings. Only the name is pinned; its deployment tag keeps the zoom fade. The other
 environment's errors recede like the rest of it: their names fade, and their wires and markers
-rest at the out-of-lens strength. The pill counts only the viewed environment's errors.
-Warnings are not pinned. Turning Errors off also hides red resource-icon error badges and
+rest at the out-of-lens strength. The pill counts only the viewed environment's errors and
+missing-value wires, including gray supply wires. Node warnings are not pinned. Turning Errors off also hides red resource-icon error badges and
 returns node captions to their ordinary colours. Normal role/ownership badges return; warning
 badges keep their own treatment. Issue data, inspector notices and layout remain unchanged.
 An aggregated connection matches any member's category across the dev/prod union, independently
@@ -294,8 +294,14 @@ Every relationship uses the same resting opacity (0.30), independent of declared
 or source provenance. Connections outside the selected environment or tag filter rest at
 one quarter of that (0.075). Hover, selection, search and missing-input emphasis apply
 consistently across relationship types; provenance never reduces their visibility.
-Missing inputs keep their red X marker and wire in the issue red. Their hover card puts
-the shared error above the member list; the connection inspector repeats it as a header
+Missing inputs keep an X marker on their wire, coloured by `connectionMark` in `src/connections.ts`.
+Whatever fails without the value, workloads and client mappings alike, is red. The CDK
+environment's own supply wire is gray (`UNSET_COLOR`): it is the way back to where the value
+can be set, not another failure. The words are the same from either side. A hover card says what
+is wrong in red, then what to do in yellow; an issue's `remedy` in `src/issues.ts` carries that
+second part, and `supplyRemedy` names both places that can set a value. The inspector notice shows
+the same words in one colour, with a lone missing value's two actions under it. Their hover card puts
+the shared problem above the member list; the connection inspector repeats it as a header
 notice (`connectionIssues`), and each affected member row carries a red cross. Hover, selection and environment availability change emphasis,
 never its colour or dash style. Folded members use the visible owning stack's icon.
 

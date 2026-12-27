@@ -122,16 +122,27 @@ export function aggregateConnections(model: ModeModel, layoutModels: readonly Mo
   }).sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export const missingConnectionInput = (connection: Pick<ConnectionGroup, "members" | "mode">): boolean => {
+/**
+ * How the map marks a wire with a problem. "error" (red) runs to whatever fails without the value;
+ * "unset" (gray) is the CDK environment's own wire, the way back to where the value can be set.
+ */
+export type ConnectionMark = "error" | "unset";
+
+/** The mark for a connection's members in its environment; a real failure outranks an unset supply. */
+export const connectionMark = (connection: Pick<ConnectionGroup, "members" | "mode">): ConnectionMark | undefined => {
   const own = connection.mode && connection.members.some(member => member.models[connection.mode!]);
-  return connection.members.some(member => {
+  const marks = connection.members.map(member => {
     // Other-environment database failures are visible when inspecting the
     // relationship, but are not an error in the current map environment.
     const database = member.edge.relation === "database" || member.edge.relation === "databaseSetting";
     const edge = connection.mode && (own || database) ? member.models[connection.mode] : member.edge;
-    return edge?.inputRequirement?.status === "missing" || edge?.readinessIssues?.some(issue => issue.severity === "error");
+    if (edge?.readinessIssues?.some(issue => issue.severity === "error")) return "error";
+    return edge?.inputRequirement?.status !== "missing" ? undefined : edge.relation === "supplies" ? "unset" : "error";
   });
+  return marks.includes("error") ? "error" : marks.find(Boolean);
 };
+
+export const missingConnectionInput = (connection: Pick<ConnectionGroup, "members" | "mode">): boolean => !!connectionMark(connection);
 
 export function connectionLabel(connection: ConnectionGroup): string {
   return [connection.members.length > 1 ? String(connection.members.length) : undefined,

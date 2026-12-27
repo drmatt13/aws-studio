@@ -2,7 +2,7 @@ import assert from "./support/assert";
 import { test } from "node:test";
 import { CDK_ENVIRONMENT_ID, type InputRequirement } from "../shared/deployment-inputs";
 import type { Mode, ModeModel, ModelEdge, ModelResource } from "../shared/model";
-import { aggregateConnections, connectionHasSource, missingConnectionInput } from "../src/connections";
+import { aggregateConnections, connectionHasSource, connectionMark, missingConnectionInput } from "../src/connections";
 import { connectionIssues, presentConnectionHover } from "../src/connection-presentation";
 import { indexModel } from "../src/lookup";
 import { buildScene } from "../src/scene/build";
@@ -66,6 +66,8 @@ test("missing production values do not mark development wires; hovers retain the
   const prod = aggregateConnections(models.prod, Object.values(models))[0]!;
   assert.equal(missingConnectionInput(dev), false);
   assert.equal(missingConnectionInput(prod), true);
+  assert.equal(connectionMark(dev), undefined);
+  assert.equal(connectionMark(prod), "unset", "the file's own wire is the quiet way back to the value, not another failure");
   assert.equal(connectionVisible(dev, new Set(), undefined, true), false);
   assert.equal(connectionVisible(prod, new Set(), undefined, true), true);
   assert.deepEqual(connectionIssues(dev, "dev", indexes.dev), []);

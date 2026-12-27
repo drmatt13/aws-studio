@@ -1,6 +1,7 @@
 import type { Lanes, Mode, ModeModel, ModelResource, ModelRoute, ModelTarget } from "../../shared/model";
 import { titleOf, type ModelIndex } from "../lookup";
 import { entryCount, groupEntries, groupUse, nameList } from "../input-groups";
+import type { IssueSeverity } from "../issues";
 import type { SceneNode } from "./types";
 import type { Availability } from "../deployment";
 import { isFrameworkManaged, ownershipOf } from "../../shared/framework-management";
@@ -32,8 +33,8 @@ export type ModelIndexes = Readonly<Record<Mode, ModelIndex>>;
 export interface HoverEntryDetail {
   readonly text: string;
   readonly kind: "detail" | "permission";
-  /** A problem the reader must fix, in the map's issue red. */
-  readonly tone?: "error";
+  /** Red for what is wrong, yellow for what to do about it. */
+  readonly tone?: IssueSeverity;
   readonly modes?: readonly Mode[];
 }
 

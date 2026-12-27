@@ -536,7 +536,8 @@ been removed; the renderer has one visual style.
    relationship and both enabled endpoints in that graph. Selecting a grouped arc opens
    a connection map with every original source, destination, label, environment and
    expandable evidence or input-resolution action. Any missing required input retains
-   its red X marker on the read connection; its inspector leads with the same error as its
+   its red X marker on the read connection, or a gray one on the CDK environment's supply
+   connection; its inspector leads with the same problem as its
    hover card, and each affected member row carries a red cross.
    Single connections travel linearly along the ground plane and lift in world Z.
    Parallel types fan slightly perpendicular to their projected span, so near-vertical
@@ -607,7 +608,8 @@ been removed; the renderer has one visual style.
      links to the routes they guard remain solid red, and structural links retain their
      category style.
 
-   A missing required input is red, with an X marker. Its separate permission connection
+   A missing required input is red, with an X marker. The CDK environment's own supply wire is
+   gray instead: it leads back to where the value can be set. Its separate permission connection
    keeps the source icon's colour and solid style.
    Declared, derived and source-discovered edges have equal strength in the same visual state.
    Hovers retain concise purpose details and an optional IAM action/helper note, without

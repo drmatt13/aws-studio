@@ -125,7 +125,7 @@ test("a missing raw Compose input directs the user to its local value", () => {
   const entry: ModelResource = { id: "framework:local.postgresHostPort", path: ["Local development", "postgresHostPort"], parent: "framework:local", kind: "input", absent: false,
     frameworkInput: "local", fromEnv: "POSTGRES_HOST_PORT", inputRequirement: requirement };
   const group: ModelResource = { id: "framework:local", path: ["Local development"], kind: "group", absent: false, frameworkInput: "local" };
-  assert.deepEqual(resourceIssues(entry)[0]!.details, ["POSTGRES_HOST_PORT has no value for Development: cdk-app/.env.dev leaves it unset and no default stands in.",
-    "Set it in cdk-app/.env.dev; the framework reads it from there and takes no default."]);
-  assert.deepEqual(resourceIssues(group, [group, entry])[0]!.details, ["1 input has no value: cdk-app/.env.dev leaves it unset.", "Set it in cdk-app/.env.dev."]);
+  const facts = (issue: ReturnType<typeof resourceIssues>[number]) => [...issue.details, issue.remedy];
+  assert.deepEqual(facts(resourceIssues(entry)[0]!), ["POSTGRES_HOST_PORT has no value for Development.", "Set it in the CDK environment file (cdk-app/.env.dev) or on this input parameter."]);
+  assert.deepEqual(facts(resourceIssues(group, [group, entry])[0]!), ["1 input has no value for Development.", "Set it in the CDK environment file (cdk-app/.env.dev) or on the POSTGRES_HOST_PORT input parameter."]);
 });

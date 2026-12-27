@@ -9,7 +9,7 @@ import { InspectorKind, InspectorSummary } from "./InspectorUI";
 import { buttonClasses } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { InputRequirement } from "../../shared/deployment-inputs";
-import type { Mode, ModelEdge } from "../../shared/model";
+import type { Mode, ModelEdge, ModelResource } from "../../shared/model";
 import { editorLink, endpointLabel, indexModel, titleOf } from "../lookup";
 import { useStudio } from "../studio";
 import { openEnvironmentVariable } from "../environment-variable-link";
@@ -27,14 +27,17 @@ import { IssueNotice } from "./IssueNotice";
 /** A missing value is an issue in the shared notice; a satisfied requirement is a neutral note. */
 export function RequirementNotice({
   requirement,
+  input,
   className = "my-2.5",
 }: {
   requirement?: InputRequirement;
+  /** The resource the requirement names. */
+  input?: ModelResource;
   /** Placement only; a gap container passes an empty string. */
   className?: string;
 }) {
   if (!requirement?.required) return null;
-  const issue = requirementIssue(requirement);
+  const issue = requirementIssue(requirement, input);
   if (issue) return <IssueNotice issues={[issue]} className={className} />;
   return (
     <div className={noticeClasses({ tone: "neutral", className })} role="note" data-slot="input-requirement">
@@ -53,6 +56,30 @@ export function RequirementNotice({
           {reason}
         </p>
       ))}
+    </div>
+  );
+}
+
+/** The two places that can set a requirement's value, one press away from the message that names them. */
+export function RequirementActions({ requirement, input }: { readonly requirement: InputRequirement; readonly input?: ModelResource }) {
+  const { select, mode, setMode, draft } = useStudio();
+  return (
+    <div className="flex flex-wrap items-center gap-2 empty:hidden" data-slot="resource-actions">
+      <button
+        className={buttonClasses({ variant: "quiet" })}
+        onClick={() => openEnvironmentVariable(select, requirement.mode, requirement.name)}
+      >
+        Edit .env.{requirement.mode}
+      </button>
+      <button
+        className={buttonClasses({ variant: "quiet" })}
+        onClick={() => draft.requestNavigation(() => {
+          if (mode !== requirement.mode) setMode(requirement.mode);
+          select(requirement.resource);
+        })}
+      >
+        {input?.kind === "secret" ? "Open secret settings" : "Open parameter settings"}
+      </button>
     </div>
   );
 }
@@ -132,7 +159,7 @@ export function ConnectionView({
         </InspectorKind>
         <h2 className={inspectorTitleClasses}>{connectionTitle(edge, index)}</h2>
         <ConnectionEndpoints from={edge.from} to={edge.to} />
-        <RequirementIssue requirement={edge.inputRequirement} />
+        <RequirementIssue requirement={edge.inputRequirement} input={index.resources.get(edge.inputRequirement?.resource ?? "")} />
         <IssueNotice issues={deploymentReadinessIssues(edge.readinessIssues)} />
       </header>
       <Description entity={connectionDescriptionId(edge)} connection />
@@ -149,8 +176,8 @@ export function ConnectionView({
 }
 
 /** A connection's own issue, as the last element of its header; nothing when its requirement is met. */
-function RequirementIssue({ requirement }: { readonly requirement?: InputRequirement }) {
-  const issue = requirementIssue(requirement);
+function RequirementIssue({ requirement, input }: { readonly requirement?: InputRequirement; readonly input?: ModelResource }) {
+  const issue = requirementIssue(requirement, input);
   return issue ? <IssueNotice issues={[issue]} /> : null;
 }
 
@@ -173,7 +200,7 @@ export function ConnectionDetails({
   compact?: boolean;
   contextMode?: Mode;
 }) {
-  const { index: currentIndex, select, snapshot, mode: currentMode, setMode, draft } = useStudio();
+  const { index: currentIndex, select, snapshot, mode: currentMode, draft } = useStudio();
   const mode = contextMode ?? currentMode;
   const index = contextMode && contextMode !== currentMode ? indexModel(snapshot.models[contextMode]) : currentIndex;
   const descriptionId = connectionDescriptionId(edge);
@@ -234,7 +261,7 @@ export function ConnectionDetails({
           ) : null}
         </div>
       ) : null}
-      {issue || !requirementIssue(requirement) ? <RequirementNotice requirement={requirement} className="" /> : null}
+      {issue || !requirementIssue(requirement) ? <RequirementNotice requirement={requirement} input={resource} className="" /> : null}
       {lines.length ? (
         <div className="grid gap-2">
           {lines.map((line) => (
@@ -263,11 +290,12 @@ export function ConnectionDetails({
         </p>
       ) : null}
       {requirement ? (
-        // Heading and its explanation 4 px apart, then the actions with their qualifying note.
+        // Heading and its explanation 4 px apart, then the actions with their qualifying note. A missing
+        // value's own notice already says where to set it.
         <div className="grid min-w-0 gap-3" data-slot="requirement-guidance">
-          <div className="grid gap-1">
+          {requirement.status !== "missing" ? <div className="grid gap-1">
           <h3 className="m-0 text-label font-semibold text-balance">
-            {requirement.status === "missing" ? "Resolve this requirement" : "Manage this input"}
+            Manage this input
           </h3>
           <p className="m-0 text-caption">
             Set a non-blank value in <code>{requirement.file}</code>
@@ -275,28 +303,9 @@ export function ConnectionDetails({
               ? ". Secret values stay in the local environment file and never belong in a source-code default."
               : ", or define a default on the parameter."}
           </p>
-          </div>
+          </div> : null}
           <div className={inspectorActionGroupClasses}>
-          <div
-            className="empty:hidden flex flex-wrap gap-2 items-center"
-            data-slot="resource-actions"
-          >
-            <button
-              className={buttonClasses({ variant: "quiet" })}
-              onClick={() => openEnvironmentVariable(select, requirement.mode, requirement.name)}
-            >
-              Edit .env.{requirement.mode}
-            </button>
-            <button
-              className={buttonClasses({ variant: "quiet" })}
-              onClick={() => draft.requestNavigation(() => {
-                if (currentMode !== requirement.mode) setMode(requirement.mode);
-                select(requirement.resource);
-              })}
-            >
-              {resource?.kind === "secret" ? "Open secret settings" : "Set a parameter default"}
-            </button>
-          </div>
+          <RequirementActions requirement={requirement} input={resource} />
           <p className="m-0 text-caption text-graphite">
             Review and apply your draft to update this connection. Saving does not deploy
             infrastructure or upload a secret.

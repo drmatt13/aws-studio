@@ -329,7 +329,7 @@ test("a large aggregation has no hidden members or missing requirements beyond a
   assert.equal(result.rows.at(-1)?.label, "VALUE_39");
   assert.deepEqual(result.rows.at(-1)?.details, [{ text: "Required value missing.", kind: "detail", tone: "error" }]);
   assert.ok(!result.rows[0]?.details.length);
-  assert.deepEqual(result.details, []);
+  assert.deepEqual(result.details, [{ text: "Set the missing value in the CDK environment file or on the input parameter.", kind: "detail", tone: "warning" }]);
 });
 
 test("shared declaration defaults are explained once while different environment requirements stay qualified", () => {
@@ -342,7 +342,8 @@ test("shared declaration defaults are explained once while different environment
   const production = defaults.map((edge, at) => at === 1 ? { ...edge, inputRequirement: requirement("missing", { mode: "prod" }) } : edge);
   const mixed = hoverPair(defaults, production);
   const result = presentConnectionHover(mixed.connection, mixed.indexes);
-  assert.deepEqual(result.details, [], "the shared default cannot describe one member's missing production value");
+  assert.deepEqual(result.details, [{ text: "Set the missing value in the CDK environment file or on the input parameter.", kind: "detail", tone: "warning", modes: ["prod"] }],
+    "the shared default cannot describe one member's missing production value; the remedy is stated once");
   assert.deepEqual(result.rows[1]?.details, [
     { text: "Uses the declaration default.", kind: "detail", modes: ["dev"] },
     { text: "Required value missing.", kind: "detail", tone: "error", modes: ["prod"] },
@@ -361,6 +362,7 @@ test("environment-specific variable labels and facts remain explicit without bor
     { text: "DEVELOPMENT_POOL_ID", kind: "detail", modes: ["dev"] },
     { text: "PRODUCTION_POOL_ID", kind: "detail", modes: ["prod"] },
     { text: "Required value missing.", kind: "detail", tone: "error", modes: ["dev"] },
+    { text: "Set it in the CDK environment file or on the input parameter.", kind: "detail", tone: "warning", modes: ["dev"] },
   ]);
   const prodOnly = hoverPair([], [prodEdge]);
   assert.equal(presentConnectionHover(prodOnly.connection, prodOnly.indexes).title, "Reads: PRODUCTION_POOL_ID");

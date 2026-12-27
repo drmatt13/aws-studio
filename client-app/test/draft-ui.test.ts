@@ -1108,6 +1108,7 @@ test("a missing required value links from its connection straight to its open, f
   mock.method(apiModule.api, "inputDetails", async (mode: "dev" | "prod") => ({ file: `cdk-app/.env.${mode}`, hash: "fixture", entries: [] }));
   await mount(edge.id);
   assert.ok(ui.within(document.querySelector("[data-slot=connection-header]")! as HTMLElement).getByText("Required value missing"));
+  for (const name of ["Edit .env.dev", "Open parameter settings"]) assert.ok(ui.within(document.querySelector("[data-slot=connection-header]")! as HTMLElement).getByRole("button", { name }), "both places the notice names are one press away");
   const member = [...document.querySelectorAll<HTMLDetailsElement>("[data-slot=connection-map-member]")]
     .find(item => item.querySelector("[data-slot=connection-map-label]")?.textContent?.includes(resource.fromEnv!));
   if (member && !member.open) ui.fireEvent.click(member.querySelector("summary")!);

@@ -1318,7 +1318,7 @@ export function Isometric() {
                   title={`${errorsShown ? "Hide" : "Show"} errors: ${[
                     errorCount.nodes ? `${errorCount.nodes} ${errorCount.nodes === 1 ? "resource" : "resources"}` : "",
                     errorCount.edges ? `${errorCount.edges} ${errorCount.edges === 1 ? "connection" : "connections"} with missing values` : "",
-                  ].filter(Boolean).join(" and ")}. When on, resource error badges and labels are highlighted, their connections show whatever the other filters hide, and their names stay fully visible at every zoom.`}
+                  ].filter(Boolean).join(" and ")}. When on, resource error badges and labels are highlighted, their connections show whatever the other filters hide, and their names stay fully visible at every zoom. A gray cross marks a CDK environment line with no value to supply.`}
                   onClick={() => {
                     setErrorsShown((current) => !current);
                     setHovered(undefined);

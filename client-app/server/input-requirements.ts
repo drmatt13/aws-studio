@@ -1,4 +1,4 @@
-import type { InputRequirement } from "../shared/deployment-inputs";
+import { DECLARED_REQUIRED, type InputRequirement } from "../shared/deployment-inputs";
 import type { Mode, ModeModel, ModelResource } from "../shared/model";
 import { resolveInput } from "aws-studio/config/resources";
 
@@ -18,7 +18,7 @@ export function inputRequirements(model: ModeModel, values: Record<string, strin
     const resolved = resolveInput({ fromEnv: resource.fromEnv, authoredValue: resource.authoredValue, ...(resource.absent ? { absent: true as const } : {}), default: resource.default, values: resource.values }, { env: values });
     return resolved.state === "supplied" || resolved.state === "fallback" ? resolved.value : undefined;
   };
-  for (const resource of resources.values()) if (resource.required) need(resource.id, "Marked required in the resource declaration.");
+  for (const resource of resources.values()) if (resource.required) need(resource.id, DECLARED_REQUIRED);
   for (const target of model.targets) {
     if (scope.declarationOnly || scope.target && target.ref !== scope.target) continue;
     const active = mode === "dev" ? target.lanes.dev || target.lanes.local : target.lanes.prod;

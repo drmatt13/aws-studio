@@ -14,7 +14,7 @@ import { NODE_CAPTION, NODE_DEPLOYMENT_TAG, SUBNET_LABEL, nodeCaptionPresentatio
 import { ICON_BADGE, type Face } from "./shapes";
 import { connectionMidpoint } from "./routing";
 import { pathBounds } from "./layout-geometry";
-import { missingConnectionInput } from "../connections";
+import { connectionMark, type ConnectionMark } from "../connections";
 import { chordOffsets, connectionHead, connectionMotion, cumulativeDistances, dashIntensity, FLOW, flowDashOffset, flowDistance, flowIntensity, pointAtDistance, polylineBetween } from "./flow";
 import { islandDrawOrder, islandSlabs, type BandSlab, type IslandSlab, type WallRun } from "./slabs";
 import { cornerBadges } from "./build";
@@ -156,7 +156,8 @@ interface PreparedArc {
   readonly path: Path2D;
   readonly length: number;
   readonly midpoint: Point;
-  readonly missing: boolean;
+  /** A missing value or refused access on this wire. */
+  readonly mark?: ConnectionMark;
   readonly bounds: Bounds;
   readonly color: Rgb;
   readonly offLens: boolean;
@@ -395,7 +396,7 @@ export class SceneRenderer {
       const { points, length } = scene.routes[edge.id]!;
       const path = toPolylinePath(points);
       const bounds = pathBounds(points);
-      arcs.set(edge, { points, distances: cumulativeDistances(points), path, length, bounds, midpoint: connectionMidpoint(points), missing: missingConnectionInput(edge), color: this.look.wire.ink(edge.style.color), offLens: offLens(edge, nodeOf.get(edge.from), nodeOf.get(edge.to)) });
+      arcs.set(edge, { points, distances: cumulativeDistances(points), path, length, bounds, midpoint: connectionMidpoint(points), mark: connectionMark(edge), color: this.look.wire.ink(edge.style.color), offLens: offLens(edge, nodeOf.get(edge.from), nodeOf.get(edge.to)) });
     }
     const boxes = new Map<Standing, { minX: number; minY: number; maxX: number; maxY: number }>();
     for (const item of items) {
@@ -1186,8 +1187,8 @@ export class SceneRenderer {
     const context = this.context;
     const pixel = this.pixel;
     const { wire } = this.look;
-    // A required connection with no value: red wherever it runs.
-    const missingColor = hex(wire.marker.stroke);
+    // A required connection with no value takes its marker's colour wherever it runs.
+    const markColor = { error: hex(wire.marker.stroke.error), unset: hex(wire.marker.stroke.unset) };
     // Include arrowheads, flow, glow and fixed-size error markers at every zoom.
     const { camera, viewport } = state;
     const captionTargets = state.selected && nodeCaptionPresentation(camera.zoom).detail < 1
@@ -1216,15 +1217,14 @@ export class SceneRenderer {
         state, EDGE_HOVER_DURATION, this.snapEdgeHover, connectionHoverEase);
       // A missing input stays prominent in its own environment and recedes like any wire outside it.
       const resting = state.focus.kind === "search" ? 0.025
-        : arc.missing ? (state.selected ? 0.35 : 0.9) * (arc.offLens ? EDGE_ALPHA.outOfLens : 1)
+        : arc.mark ? (state.selected ? 0.35 : 0.9) * (arc.offLens ? EDGE_ALPHA.outOfLens : 1)
         : state.selected ? 0.06
         : restingAlpha(arc.offLens) * wire.restingStrength;
       if (active || hover > 0) {
         lit.push({ edge, strength: active ? 1 : hover, resting });
         continue;
       }
-      const missing = arc.missing;
-      const color = missing && edge.category === "inputs" ? missingColor : arc.color;
+      const color = arc.mark && edge.category === "inputs" ? markColor[arc.mark] : arc.color;
       context.strokeStyle = rgba(color, resting);
       context.lineWidth = 1.2 * pixel;
       context.setLineDash(edge.style.dashed ? [4 * pixel, 4 * pixel] : []);
@@ -1236,9 +1236,8 @@ export class SceneRenderer {
     const flows: { arc: PreparedArc; color: Rgb; strength: number; anchor: "source" | "target"; dashed: boolean; stop: number }[] = [];
     for (const { edge, strength, resting } of lit) {
       const arc = prepared.arcs.get(edge)!;
-      const missing = arc.missing;
-      const color = missing && edge.category === "inputs" ? missingColor : arc.color;
-      const moving = state.motion && state.focus.kind !== "search" && !missing;
+      const color = arc.mark && edge.category === "inputs" ? markColor[arc.mark] : arc.color;
+      const moving = state.motion && state.focus.kind !== "search" && !arc.mark;
       const dashed = moving && connectionMotion(edge.style) === "dashes";
       // Flow is measured from the selected node, so every connection entering or leaving it moves in unison
       // there; otherwise from where it lands.
@@ -1300,13 +1299,13 @@ export class SceneRenderer {
     for (const { arc, color, strength, anchor, dashed, stop } of flows) this.drawFlow(arc, color, strength, anchor, dashed, state.time, view, stop);
     // Fixed screen-size markers remain readable and clickable at overview zoom.
     context.setLineDash([]);
-    for (const [edge, arc] of prepared.arcs) if (arc.missing && connectionVisible(edge, state.categories, state.selected, state.errors) && !OUTSIDE(arc.bounds, view)) {
+    for (const [edge, arc] of prepared.arcs) if (arc.mark && connectionVisible(edge, state.categories, state.selected, state.errors) && !OUTSIDE(arc.bounds, view)) {
       const at = arc.midpoint;
       const radius = 8 * pixel, inset = 3 * pixel;
       const matches = state.focus.kind !== "search" || state.focus.nodes.has(edge.from) && state.focus.nodes.has(edge.to);
       context.globalAlpha = !matches ? 0.08 : arc.offLens ? EDGE_ALPHA.outOfLens : 1;
       context.fillStyle = wire.marker.fill;
-      context.strokeStyle = wire.marker.stroke;
+      context.strokeStyle = wire.marker.stroke[arc.mark];
       context.lineWidth = 1.8 * pixel;
       context.beginPath(); context.arc(at.x, at.y, radius, 0, Math.PI * 2); context.fill(); context.stroke();
       context.beginPath(); context.moveTo(at.x - inset, at.y - inset); context.lineTo(at.x + inset, at.y + inset); context.moveTo(at.x - inset, at.y + inset); context.lineTo(at.x + inset, at.y - inset); context.stroke();
@@ -1457,7 +1456,7 @@ export class SceneRenderer {
     };
     const reserved = [
       ...controls,
-      ...[...prepared.arcs.values()].filter((arc) => arc.missing).map((arc) => {
+      ...[...prepared.arcs.values()].filter((arc) => arc.mark).map((arc) => {
         const at = worldToScreen(camera, viewport, arc.midpoint);
         return { x: at.x - 10, y: at.y - 10, width: 20, height: 20 };
       }),
