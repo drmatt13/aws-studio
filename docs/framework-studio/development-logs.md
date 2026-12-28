@@ -57,6 +57,9 @@ Native Linux uses the host user's numeric UID for the writer. Docker Desktop map
 ownership into its VM; a verified Desktop daemon and private root-owned mount use the
 VM's root UID instead. Host acceptance checks verify that files remain owned by the
 host user. An unknown ownership mapping disables capture rather than relaxing checks.
+On a Windows host, Docker Desktop shows the private cache mount as mode 0777. The root
+runner sets it to 0700 inside the container, which leaves the Windows ACL unchanged, then
+applies the same check; a mount that does not keep the mode still disables capture.
 Container followers send checkpoint requests through the writer; the root runner does
 not independently open cache files.
 

@@ -23,7 +23,7 @@ import {
   postgresDevelopmentLifecycle,
 } from "../src/development-logs/compose-output";
 import { validateDevelopmentFollowerCheckpoint } from "../src/development-logs/checkpoint";
-import { developmentWriterIdentity } from "../src/development-logs/writer-identity";
+import { developmentWriterIdentity, restrictWindowsHostDirectory } from "../src/development-logs/writer-identity";
 import { applicationVpc } from "../../../../../scripts/test-project-declarations";
 import { defaults } from "../../../../../scripts/test-project-declarations";
 import { ensurePrivateDirectory } from "../../../cli/private-files";
@@ -126,6 +126,23 @@ test("writer identity follows verified Docker Desktop projection and preserves n
     { uid: 0, gid: 0 },
   );
   assert.equal(developmentWriterIdentity({ ...input, control: {} }), undefined);
+});
+test("a Windows host's log directory is made private before the writer check, and only that one", async () => {
+  // Docker Desktop shows every Windows folder as 0777, whatever its Windows permissions are.
+  const input = { platform: "linux", processUid: 0, ownerUid: 0, mode: 0o40777, isDirectory: true,
+    isSymbolicLink: false, daemonOperatingSystem: "Docker Desktop", control: {} };
+  const changes: number[] = [];
+  const restrict = (change: object = {}) => restrictWindowsHostDirectory({ ...input, ...change }, async mode => { changes.push(mode); });
+  assert.equal(developmentWriterIdentity(input), undefined);
+  assert.equal(await restrict(), true);
+  assert.deepEqual(changes, [0o700]);
+  for (const change of [
+    { control: { hostUid: 501, hostGid: 20 } }, // a macOS or Linux host, whose mode bits are real
+    { daemonOperatingSystem: "Debian GNU/Linux" }, { daemonOperatingSystem: undefined },
+    { isSymbolicLink: true }, { isDirectory: false }, { ownerUid: 1000 }, { processUid: 1000 },
+    { platform: "darwin" }, { mode: 0o40700 },
+  ]) assert.equal(await restrict(change), false, JSON.stringify(change));
+  assert.deepEqual(changes, [0o700]);
 });
 function child() {
   const value = new EventEmitter() as EventEmitter & {
