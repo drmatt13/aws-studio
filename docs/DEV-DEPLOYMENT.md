@@ -695,7 +695,7 @@ Manager ARN to the local hook. Before that binding exists, the hook resolves
 the catalog secret directly from the private development inputs. Re-export
 after deploying changed dev secrets. Production never receives these inputs.
 
-Confirm the dev pool and profile. In the development map open **Test Custom Resources**
+Confirm the dev pool and profile. In the development map open **Run Custom Resources**
 (Stack Hooks) and choose **Create**. To avoid running other handlers, select just
 **seed-test-user** and use its Create button. This manually creates a verified Cognito
 user without sending an invitation and inserts a missing local row. Repeat after

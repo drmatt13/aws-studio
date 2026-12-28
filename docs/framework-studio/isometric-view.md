@@ -278,15 +278,19 @@ subnet terraces inside the VPC foundation.
 ### Custom Resource tests
 
 With Development source selected and the local runtime running, hover over a locally enabled
-Custom Resource Lambda to send that function a Create, Modify, or Delete event. Keyboard
+lifecycle Custom Resource Lambda to send that function a Create, Modify, or Delete event. Keyboard
 users can focus the resource in the map's entity list and tab into its preview.
 
-**Test Custom Resources** in the bottom-right controls lists the declared functions, including
+**Run Custom Resources** in the bottom-right controls lists the declared lifecycle functions, including
 ones that are disabled locally. Drag a row by its handle or use its up and down buttons to
 change the order. Studio remembers the order in this browser for the checkout. The batch
 buttons send the chosen event to each locally enabled function in the displayed order.
 Tag and search filters do not change the batch. The test shows each function's outcome and
 records failures in Development Logs.
+
+A [run-once function](../FRAMEWORK.md#custom-resource-lambdas) (`trigger: "manual"`) has a single
+**Run** button instead, in its hover card and in the panel's **Run once** section. One click runs it, with no
+confirmation; further clicks are ignored until that run finishes. The batch buttons never include run-once functions.
 
 ### Invoke a workflow
 

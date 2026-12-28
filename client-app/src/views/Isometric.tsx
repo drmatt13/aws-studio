@@ -68,7 +68,7 @@ import { MapToolbar } from "./map/MapToolbar";
 import { ComposePreview } from "./map/ComposePreview";
 import { CostEstimates } from "./map/CostEstimates";
 import { ThemeToggle } from "./map/ThemeToggle";
-import { CustomResourceActions, CustomResourceRun, useCustomResourceRun, type CustomResourceTests, type CustomResourceTestTarget } from "./map/CustomResourceRun";
+import { CustomResourceActions, CustomResourceRun, CustomResourceRunOnce, useCustomResourceRun, type CustomResourceTests, type CustomResourceTestTarget } from "./map/CustomResourceRun";
 import { WorkflowInvokeDialog, type WorkflowInvocation } from "./map/WorkflowInvokeDialog";
 import { Button } from "../ui/Button";
 import { useLocalRuntime } from "../deploy/local-runtime";
@@ -267,7 +267,7 @@ export function Isometric() {
   const customResources = useMemo(() => {
     if (model.mode !== "dev" || model.status !== "ok" || model.stale) return [];
     return model.targets.filter(target => target.role === "customResource")
-      .map(target => ({ id: target.ref, name: titleOf(index, target.ref), local: target.lanes.local }))
+      .map(target => ({ id: target.ref, name: titleOf(index, target.ref), local: target.lanes.local, manual: target.trigger === "manual" }))
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   }, [model, index]);
   const defaultCustomResourceOrder = useMemo(() => localCustomResourceTargets(model), [model]);
@@ -1398,7 +1398,7 @@ export function Isometric() {
                 setWorkflowInvocation(hoveredWorkflow);
               } : undefined}
               interactiveLabel={
-                hoveredCustomResource ? `Test ${hoveredCustomResource.name} locally`
+                hoveredCustomResource ? `${hoveredCustomResource.manual ? "Run" : "Test"} ${hoveredCustomResource.name} locally`
                   : hoveredWorkflow ? `Invoke ${hoveredWorkflow.name} locally`
                   : index.resources.get(hover.id)?.kind === "group" ? nodes.get(hover.id)?.label : undefined
               }
@@ -1525,8 +1525,14 @@ function HoverCard(props: {
     content = <>
       <ResourceHoverContent resource={resource} onInspect={props.onInspect} />
       {props.customResource ? <div className="mt-3 border-t border-map-rule pt-3">
-        <p className="mt-0 mb-2 text-caption font-medium text-map-muted">Test locally</p>
-        <CustomResourceActions tests={props.customResourceTests} targets={[props.customResource]} scope={props.customResource.id} />
+        {props.customResource.manual
+          ? <CustomResourceRunOnce key={props.customResource.id} tests={props.customResourceTests} target={props.customResource}>
+            <span className="font-medium text-map-muted">Run once locally</span>
+          </CustomResourceRunOnce>
+          : <>
+            <p className="mt-0 mb-2 text-caption font-medium text-map-muted">Test locally</p>
+            <CustomResourceActions tests={props.customResourceTests} targets={[props.customResource]} scope={props.customResource.id} />
+          </>}
       </div> : null}
       {props.onInvokeWorkflow ? <div className="mt-3 border-t border-map-rule pt-3">
         <Button type="button" size="dense" aria-haspopup="dialog" onClick={props.onInvokeWorkflow}>Invoke</Button>

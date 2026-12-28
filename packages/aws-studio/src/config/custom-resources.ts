@@ -2,6 +2,14 @@ export const CUSTOM_RESOURCE_OPERATIONS = ["create", "modify", "delete"] as cons
 
 export type CustomResourceOperation = (typeof CUSTOM_RESOURCE_OPERATIONS)[number];
 
+/**
+ * What starts a Custom Resource Lambda. `lifecycle` functions receive create, modify and
+ * delete. A `manual` function only runs when a person runs it, and receives `invoke`.
+ */
+export const CUSTOM_RESOURCE_TRIGGERS = ["lifecycle", "manual"] as const;
+
+export type CustomResourceTrigger = (typeof CUSTOM_RESOURCE_TRIGGERS)[number];
+
 export interface CustomResourceProductionHooks {
   readonly postCreate?: boolean;
   readonly postModify?: boolean;
@@ -16,9 +24,10 @@ export const CUSTOM_RESOURCE_HOOK_FIELDS = {
 
 export const CUSTOM_RESOURCE_OUTPUT_PREFIX = "framework:stack-hook:v1:";
 
-/** The same lifecycle event is delivered by Studio's local runner and the production CLI. */
+/** The same event is delivered by Studio's local runner and the production CLI. */
 export type CustomResourceEvent = {
-  readonly operation: CustomResourceOperation;
+  /** `invoke` reaches only functions declared with `trigger: "manual"`; the others reach only lifecycle functions. */
+  readonly operation: CustomResourceOperation | "invoke";
   readonly operationId: string;
 } & (
   | { readonly mode: "dev" }
@@ -27,6 +36,23 @@ export type CustomResourceEvent = {
       readonly deployment: { readonly name: string; readonly account: string; readonly region: string };
     }
 );
+
+/** Production has no reviewed way to run a manual function yet, so it may not deploy there. */
+export function validateCustomResourceTrigger(
+  definition: { readonly trigger?: unknown; readonly deploy?: unknown; readonly productionHooks?: CustomResourceProductionHooks },
+  origin: string,
+): "manual" | undefined {
+  const { trigger, deploy, productionHooks } = definition;
+  if (trigger === undefined || trigger === "lifecycle") return undefined;
+  if (trigger !== "manual") throw new Error(`${origin}.trigger must be "lifecycle" or "manual".`);
+  if (deploy !== "local-only" && deploy !== "none") {
+    throw new Error(`${origin} runs once, which is Development only for now. Set deploy: "local-only", or use the lifecycle trigger.`);
+  }
+  if (Object.values(productionHooks ?? {}).includes(true)) {
+    throw new Error(`${origin} runs once, so deployments never call it. Turn off its productionHooks, or use the lifecycle trigger.`);
+  }
+  return trigger;
+}
 
 export function validateCustomResourceProductionHooks(
   hooks: CustomResourceProductionHooks | undefined,

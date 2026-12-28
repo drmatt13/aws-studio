@@ -104,8 +104,16 @@ The starter uses a typed `CustomResourceEvent` and handles Create, Modify and De
 Production creation and the function's **Settings** expose **Post create**, **Post modify**
 and **Pre delete**. These switches save through source review and default to Off.
 From the Development map, run a local test for one enabled Custom Resource Lambda in its
-hover card, or run all locally enabled functions in the order shown in **Test Custom Resources**.
+hover card, or run all locally enabled functions in the order shown in **Run Custom Resources**.
 Both run the selected lifecycle operation regardless of the Production hook switches.
+
+**When it runs** in the function's Settings switches between **Lifecycle** and **Run once**
+([CustomResourceTrigger.tsx](../../../client-app/src/views/CustomResourceTrigger.tsx)). Run once
+writes `trigger: "manual"` and stages Deploy as Dev only in the same review, because the framework
+refuses a manual function that could deploy to Production or has an enabled production hook. Going
+back to Lifecycle removes the property. The batch editor refuses Run once when the project's
+framework lacks the `custom-resource-run-once` capability: an older runner would ignore the setting
+and keep sending the function lifecycle events.
 
 **Add to application → API** creates a gateway of the selected protocol. HTTP requires
 the project's configured Cognito pool and app client. Each app-owned HTTP or WebSocket

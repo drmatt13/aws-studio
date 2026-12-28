@@ -231,6 +231,8 @@ export interface ModelTarget {
   readonly kind: TargetKind;
   readonly id: string;
   readonly role: TargetRole;
+  /** Present on a Custom Resource that runs once on request instead of on lifecycle events. */
+  readonly trigger?: "manual";
   readonly section?: string;
   /** What a person calls it: its route for a routed target, otherwise its id. */
   readonly title: string;

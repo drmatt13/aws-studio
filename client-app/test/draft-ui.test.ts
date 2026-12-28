@@ -249,6 +249,30 @@ test("every workload role exposes an editable Deploy control including events an
   assert.ok(seen.has("event")); assert.ok(seen.has("tool"));
 });
 
+test("choosing Run once stages Dev only with it, and going back to Lifecycle leaves nothing to save", async () => {
+  const ref = baseline.models.dev.targets.find(item => item.role === "customResource")!.ref;
+  const everywhere = (model: Snapshot["models"]["dev"]) => ({ ...model, targets: model.targets.map(item => item.ref === ref
+    ? { ...item, lanes: { ...item.lanes, deploy: "both" as const, origin: "default" as const, prod: true } } : item) });
+  persisted = { ...baseline, models: { dev: everywhere(baseline.models.dev), prod: everywhere(baseline.models.prod) } };
+  await mount(ref);
+  openSection("Settings");
+  const choice = (name: string) => ui.within(ui.screen.getByRole("group", { name: "When it runs" })).getByRole("button", { name });
+  assert.equal(choice("Lifecycle").getAttribute("aria-pressed"), "true");
+  ui.fireEvent.click(choice("Run once"));
+  assert.equal(choice("Run once").getAttribute("aria-pressed"), "true");
+  assert.match(count(), /2 unsaved/);
+  assert.equal((deployControl() as HTMLSelectElement).value, "local-only");
+  ui.fireEvent.click(choice("Lifecycle"));
+  assert.equal(ui.screen.queryByLabelText("Pending inspector changes"), null);
+  ui.fireEvent.click(choice("Run once"));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: /Review Changes/i }));
+  await ui.waitFor(() => assert.equal(planCalls.length, 1));
+  assert.deepEqual(planCalls[0], [
+    { kind: "field", intent: { target: ref, field: "trigger", value: "manual" } },
+    { kind: "deploy", target: ref, value: "local-only" },
+  ]);
+});
+
 test("event Deploy stages Off and an input condition through shared review", async () => {
   await mount("lambda:cognito-pre-signup-trigger");
   const control = deployControl();

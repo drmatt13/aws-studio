@@ -472,8 +472,8 @@ registerAgentRoutes(app, {
   loadTools: () => loadToolManifest(framework, repositoryRoot),
 });
 registerCustomResourceRoutes(app, {
-  targets: () => getLocalTargets(framework, ["customResource"], localDeployInputs(repositoryRoot))
-    .map(target => target.reference as LambdaTarget),
+  targets: trigger => getLocalTargets(framework, ["customResource"], localDeployInputs(repositoryRoot))
+    .filter(target => (target.trigger ?? "lifecycle") === trigger).map(target => target.reference as LambdaTarget),
   invoke: (target, event) => customResourceExecutor.invoke(target, event),
   closing: () => closing,
 });

@@ -274,7 +274,7 @@ shows the full example. Deployment mode separately says what the AWS graph const
 | Replay infrastructure | Yes | No |
 | Website, RDS, HTTP gateway | No | Yes |
 | Routed Lambdas, services, tasks, workflows | No; execute locally | If cloud-enabled |
-| Custom Resource Lambdas | Manual tests on the local stack | If cloud-enabled; lifecycle events are opt-in |
+| Custom Resource Lambdas | Run from Studio on the local stack | If cloud-enabled; lifecycle events are opt-in. Run-once functions stay in Development |
 | WebSocket API and its handlers | No; local-ws-dev-server runs them | Yes, for enabled route handlers |
 | Network (VPC) and database | No | RDS is constructed by the production entry point; VPCs are built lazily when a native resource or placed workload uses its declared network |
 
@@ -342,8 +342,24 @@ The handler receives `CustomResourceEvent` from `aws-studio/config`. Switch on `
 to correlate or deduplicate side effects. The Production event includes the verified deployment name,
 account, and region under `deployment`. Throw to report a failed hook.
 
-In the Development map, **Stack Hooks** tests the selected event against every locally enabled
-Custom Resource Lambda while the local runtime is ready. The button reports per-function results.
+Each function has a `trigger`:
+
+- `"lifecycle"` (the default) receives `create`, `modify` and `delete`. In the Development map,
+  **Run Custom Resources** sends the selected event to every locally enabled lifecycle function
+  while the local runtime is ready, and reports each result.
+- `"manual"` runs once, only when you choose **Run** for that function in the Development
+  map. It receives `operation: "invoke"`. Lifecycle events and deployments never reach it. Use
+  it for work such as seeding or resetting development data.
+
+```ts
+export const customResources = {
+  "reset-dev-data": { trigger: "manual", deploy: "local-only", database: true, timeoutSeconds: 300 },
+} satisfies FrameworkCustomResources;
+```
+
+A manual function is Development only for now: it requires `deploy: "local-only"` (or `"none"`) and
+no enabled `productionHooks`. `timeoutSeconds` still limits each run, up to 15 minutes.
+
 The Task Board example declares seed-test-user with deploy set to local-only.
 Use Create manually after local startup. Modify and Delete leave identities alone.
 The handler uses the exported development pool and local database binding.

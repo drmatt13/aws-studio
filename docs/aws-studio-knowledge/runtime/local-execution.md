@@ -276,6 +276,11 @@ port before forwarding the request. The runner checks that its locally enabled i
 matches the current Development model. It then runs the selected handler once or runs all
 enabled handlers in the requested order, continuing after individual failures. Requests without
 an explicit selection keep the default target order. These manual events ignore the Production hook switches.
+Lifecycle and run-once functions have separate inventories: `invoke` accepts exactly one run-once
+function, and Create, Modify and Delete never reach one.
+A run may take up to its function's 15-minute limit. The runner and Studio both send whitespace every
+30 seconds ([long-json-response.ts](../../../packages/aws-studio/src/local/long-json-response.ts)),
+because Node's `fetch` and browsers give up on a silent response after about five minutes.
 Handler errors and output follow the existing Development Logs path.
 
 Task output privacy is owned by its existing run record and a boolean scoped-container

@@ -1,6 +1,7 @@
 import {
   CONTAINER_SUBNETS,
   CLOUDWATCH_LOG_RETENTION_DAYS,
+  CUSTOM_RESOURCE_TRIGGERS,
   DEPLOY_SETTINGS,
   getInheritedToolDeploySetting,
   LAMBDA_ARCHITECTURES,
@@ -156,6 +157,21 @@ function productionHook(phase: StackHookPhase): FieldDefinition {
 }
 
 export const FIELDS: readonly FieldDefinition[] = [
+  {
+    id: "trigger",
+    label: "When it runs",
+    path: ["trigger"],
+    perTargetOnly: true,
+    domain: { kind: "enum", values: CUSTOM_RESOURCE_TRIGGERS },
+    after: ["tags", "directory"],
+    before: ["deploy", "runtime"],
+    applies: target => target.role === "customResource",
+    resolve: (_config, target, declaration) => ({
+      effective: target.trigger ?? "lifecycle",
+      provenance: readPath(declaration, ["trigger"]) !== undefined ? DECLARED : "the framework's default",
+      inherited: { value: "lifecycle", from: "the framework's default" },
+    }),
+  },
   ...STACK_HOOK_PHASES.map(productionHook),
   {
     id: "events.localReplay", label: "Local replay", path: ["localReplay"],

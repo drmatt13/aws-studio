@@ -58,6 +58,22 @@ test("Custom Resource declarations compose typed targets and select the local an
   assert.throws(() => defineFrameworkConfig({ ...base, events: { hook: {} }, customResources: { hook: {} } }), /exactly one invocation surface/);
 });
 
+test("a run-once Custom Resource stays in Development and off the deployment lifecycle", () => {
+  const declare = (hook: object) => defineFrameworkConfig({ ...base, customResources: { hook } });
+  const [manual] = getLocalTargets(declare({ trigger: "manual", deploy: "local-only" }), ["customResource"]);
+  assert.equal(manual?.trigger, "manual");
+  for (const authored of [{}, { trigger: "lifecycle" }]) {
+    const [lifecycle] = getLocalTargets(declare(authored), ["customResource"]);
+    assert.equal(lifecycle?.trigger, undefined);
+  }
+  assert.doesNotThrow(() => declare({ trigger: "manual", deploy: "none" }));
+  assert.doesNotThrow(() => declare({ trigger: "manual", deploy: "local-only", productionHooks: { preDelete: false } }));
+  assert.throws(() => declare({ trigger: "manual" }), /customResources\["hook"\] runs once.*deploy: "local-only"/);
+  for (const deploy of ["both", "cloud-only"]) assert.throws(() => declare({ trigger: "manual", deploy }), /Development only/);
+  assert.throws(() => declare({ trigger: "manual", deploy: "local-only", productionHooks: { preDelete: true } }), /Turn off its productionHooks/);
+  assert.throws(() => declare({ trigger: "once" }), /trigger must be "lifecycle" or "manual"/);
+});
+
 const configWithHooks = defineFrameworkConfig({
   ...base,
   customResources: {

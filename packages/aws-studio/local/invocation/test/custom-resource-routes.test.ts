@@ -26,7 +26,7 @@ test("local Custom Resource tests validate the whole inventory and continue afte
   const started = new Promise<void>(resolve => { didStart = resolve; });
   const resume = new Promise<void>(resolve => { release = resolve; });
   registerCustomResourceRoutes(app, {
-    targets: () => [...targets].reverse(),
+    targets: trigger => trigger === "lifecycle" ? [...targets].reverse() : [],
     closing: () => false,
     invoke: async (target, event) => {
       calls.push({ target, event });
@@ -73,6 +73,52 @@ test("local Custom Resource tests validate the whole inventory and continue afte
     assert.deepEqual(batch.results.map(result => result.target), selected);
     assert.deepEqual(calls.splice(0), selected.map(target => ({ target, event: { mode: "dev", operation: "modify", operationId: batch.operationId } })));
   }
+});
+
+test("a run-once function only accepts its own single invocation, and lifecycle batches never include it", async context => {
+  const calls: { target: LambdaTarget; event: CustomResourceEvent }[] = [];
+  const app = express();
+  app.use(express.json());
+  registerCustomResourceRoutes(app, {
+    targets: trigger => trigger === "manual" ? ["lambda:wipe", "lambda:seed"] : ["lambda:hook"],
+    closing: () => false,
+    invoke: async (target, event) => { calls.push({ target, event }); },
+  });
+  const endpoint = await endpointFor(context, app);
+  const submit = (body: unknown) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const manual = ["lambda:seed", "lambda:wipe"];
+  // An older Studio still lists every function in one inventory.
+  assert.equal((await submit({ operation: "delete", expectedTargets: ["lambda:hook", ...manual] })).status, 409);
+  assert.equal((await submit({ operation: "delete", expectedTargets: ["lambda:hook"], targets: ["lambda:wipe"] })).status, 409);
+  assert.equal((await submit({ operation: "delete", expectedTargets: manual, targets: ["lambda:wipe"] })).status, 409);
+  assert.equal((await submit({ operation: "invoke", expectedTargets: manual })).status, 409);
+  assert.equal((await submit({ operation: "invoke", expectedTargets: manual, targets: manual })).status, 409);
+  assert.equal((await submit({ operation: "invoke", expectedTargets: ["lambda:hook"], targets: ["lambda:hook"] })).status, 409);
+  assert.deepEqual(calls, []);
+
+  const response = await submit({ operation: "invoke", expectedTargets: manual, targets: ["lambda:seed"] });
+  assert.equal(response.status, 200);
+  const run = await response.json() as { operationId: string };
+  assert.deepEqual(run, { operation: "invoke", operationId: run.operationId, results: [{ target: "lambda:seed", status: "succeeded" }] });
+  assert.deepEqual(calls, [{ target: "lambda:seed", event: { mode: "dev", operation: "invoke", operationId: run.operationId } }]);
+});
+
+test("a long run sends its response headers early and still ends in one JSON result", async context => {
+  const app = express();
+  app.use(express.json());
+  let release!: () => void;
+  const resume = new Promise<void>(resolve => { release = resolve; });
+  context.after(() => release());
+  registerCustomResourceRoutes(app, {
+    targets: () => ["lambda:slow"], closing: () => false, invoke: () => resume,
+  }, 10);
+  const endpoint = await endpointFor(context, app);
+  // fetch resolves on headers, so this only settles before the handler does if the runner kept the response alive.
+  const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ operation: "invoke", expectedTargets: ["lambda:slow"], targets: ["lambda:slow"] }), signal: AbortSignal.timeout(5000) });
+  assert.equal(response.status, 200);
+  release();
+  assert.deepEqual((await response.json() as { results: unknown }).results, [{ target: "lambda:slow", status: "succeeded" }]);
 });
 
 test("the local runner delivers all three operations to a real Node Custom Resource Lambda", async context => {
