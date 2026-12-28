@@ -430,6 +430,21 @@ test("a declaration change during generation rotates the bootstrap pipe before l
   }
 });
 
+test("a startup that generated nothing keeps the diagnostics it just prepared", async () => {
+  const calls: string[] = [];
+  const options = {
+    previousRunId: "00000000-0000-4000-8000-000000000001",
+    prepare: async () => { calls.push("prepare"); return undefined; },
+    record: () => { calls.push("record"); },
+    close: async () => { calls.push("close"); },
+    start: async () => { calls.push("start"); },
+  };
+  assert.equal(await refreshDevelopmentObservation({ ...options, generated: false }), false);
+  assert.deepEqual(calls, []);
+  await refreshDevelopmentObservation({ ...options, generated: true });
+  assert.deepEqual(calls, ["prepare", "close"], "generation can add services, so its overlay is prepared again");
+});
+
 test("failed optional overlay preparation preserves the previous runtime capability", async () => {
   const f = await fixture();
   try {

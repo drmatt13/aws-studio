@@ -3,7 +3,7 @@ import { testProjectRoot } from "./support/test-project";
 import { applicationVpc as fixtureVpc, defaults } from "./support/declarations";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CreateSecretCommand, DescribeSecretCommand, GetSecretValueCommand, PutSecretValueCommand } from "@aws-sdk/client-secrets-manager";
 import { planDeploymentSecrets, synchronizeDeploymentSecrets, type SecretRequirement } from "../../cli/deployment-secrets";
@@ -108,6 +108,21 @@ test("failed refresh preserves both previous files", () => {
     let replacements = 0;
     assert.throws(() => writeDevelopmentFiles(files, (from, to) => { if (++replacements === 2) throw new Error("disk failure"); renameSync(from, to); }), /disk failure/);
     for (const file of files) assert.equal(readFileSync(file.path, "utf8"), "old");
+  } finally { rmSync(fixture, { recursive: true, force: true }); }
+});
+
+test("a refresh with the same settings leaves the files untouched, so nothing looks newer than the running containers", () => {
+  const cache = path.join(testProjectScratchRoot, ".cache"); mkdirSync(cache, { recursive: true });
+  const fixture = mkdtempSync(path.join(cache, "export-test-"));
+  try {
+    const [settings, resources] = [".env", "resources.json"].map(name => path.join(fixture, name));
+    const exportedAt = new Date("2026-01-02T03:04:05Z");
+    for (const file of [settings!, resources!]) { writeFileSync(file, "same"); utimesSync(file, exportedAt, exportedAt); }
+    writeDevelopmentFiles([{ path: settings!, contents: "same" }, { path: resources!, contents: "changed" }]);
+    assert.equal(statSync(settings!).mtimeMs, exportedAt.getTime());
+    assert.equal(readFileSync(resources!, "utf8"), "changed");
+    assert.notEqual(statSync(resources!).mtimeMs, exportedAt.getTime());
+    assert.deepEqual(readdirSync(fixture).sort(), [".env", "resources.json"], "no staging file remains");
   } finally { rmSync(fixture, { recursive: true, force: true }); }
 });
 

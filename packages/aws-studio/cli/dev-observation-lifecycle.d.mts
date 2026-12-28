@@ -4,6 +4,8 @@ export interface DevelopmentObservationPreparation {
 }
 export function refreshDevelopmentObservation(options: {
   readonly previousRunId?: string;
+  /** False when this startup skipped source generation, so its prepared diagnostics are still current. */
+  readonly generated?: boolean;
   readonly prepare: () =>
     | DevelopmentObservationPreparation
     | undefined

@@ -81,9 +81,14 @@ export function collectDevelopmentResources(stacks: readonly DeploymentStack[], 
   return { manifest, stacks: selected };
 }
 
-/** Stage all files before replacing either; roll back replacements on a write failure. */
+/**
+ * Stage all files before replacing any; roll back replacements on a write failure. A file that already
+ * holds its contents is left alone: its date says when the settings last changed, which is what tells a
+ * running container it started from older ones.
+ */
 export function writeDevelopmentFiles(files: readonly { path: string; contents: string }[], replace: (from: string, to: string) => void = renameSync): void {
-  const staged = files.map((file) => ({ ...file, temporary: `${file.path}.${randomUUID()}.tmp`, previous: existsSync(file.path) ? readFileSync(file.path) : undefined }));
+  const staged = files.map((file) => ({ ...file, temporary: `${file.path}.${randomUUID()}.tmp`, previous: existsSync(file.path) ? readFileSync(file.path) : undefined }))
+    .filter((file) => !file.previous?.equals(Buffer.from(file.contents)));
   const replaced: typeof staged = [];
   try {
     for (const file of staged) { mkdirSync(dirname(file.path), { recursive: true }); writeFileSync(file.temporary, file.contents, { mode: 0o600 }); }

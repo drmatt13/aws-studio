@@ -61,9 +61,22 @@ async function listStacks(aws: AwsTarget): Promise<ObservedStack[]> {
   return readAllPages<ObservedStack>((token) => runAws(["cloudformation", "describe-stacks", "--no-paginate", ...(token ? ["--next-token", token] : [])], aws), "Stacks");
 }
 
+/** The records deployments leave in Parameter Store; undefined when they cannot be read. */
+async function deploymentRecords(aws: AwsTarget): Promise<Record<string, unknown> | undefined> {
+  const records: Record<string, unknown> = {};
+  try {
+    const parameters = await readAllPages<{ Name: string; Value: string }>((token) => runAws(["ssm", "get-parameters-by-path", "--path", RECORD_PATH, "--no-paginate", ...(token ? ["--next-token", token] : [])], aws), "Parameters");
+    for (const parameter of parameters) {
+      try { records[parameter.Name.slice(RECORD_PATH.length)] = JSON.parse(parameter.Value); } catch { /* Not a record this command wrote. */ }
+    }
+    return records;
+  } catch { return undefined; }
+}
+
 export async function discover(options: Options) {
   const { aws, context } = await identity(options);
-  const stacks = await listStacks(aws);
+  // Every call starts an AWS CLI, so reads that do not depend on each other run together.
+  const [stacks, records] = await Promise.all([listStacks(aws), deploymentRecords(aws)]);
   const targets = repositoryTargets(root);
   const known = [...new Set([...targets.map((target) => target.name), ...stacks.flatMap((stack) => namedDeployment(stack) ?? [])])];
   const unreadable: string[] = [];
@@ -82,15 +95,7 @@ export async function discover(options: Options) {
     }
   }));
   const discovery = discoverDeployments(stacks, context, templates, known);
-  const records: Record<string, unknown> = {};
-  try {
-    const parameters = await readAllPages<{ Name: string; Value: string }>((token) => runAws(["ssm", "get-parameters-by-path", "--path", RECORD_PATH, "--no-paginate", ...(token ? ["--next-token", token] : [])], aws), "Parameters");
-    for (const parameter of parameters) {
-      try { records[parameter.Name.slice(RECORD_PATH.length)] = JSON.parse(parameter.Value); } catch { /* Not a record this command wrote. */ }
-    }
-  } catch {
-    unreadable.push("deployment records (ssm:GetParametersByPath)");
-  }
+  if (!records) unreadable.push("deployment records (ssm:GetParametersByPath)");
   return {
     aws, context, stacks, templates,
     result: {
@@ -98,7 +103,7 @@ export async function discover(options: Options) {
       deployments: discovery.deployments,
       unrecognized: discovery.unrecognized,
       targets: matchTargets(targets, discovery, context),
-      records, unreadable,
+      records: records ?? {}, unreadable,
       observedAt: new Date().toISOString(),
     },
   };
@@ -182,13 +187,12 @@ export async function status(options: Options) {
   const found = await discover(options);
   const { aws } = found;
   const deployment = found.result.deployments.find((entry) => entry.name === name);
+  const [events, changeSets] = deployment ? await Promise.all([recentEvents(aws, deployment), pendingChangeSets(aws, deployment)]) : [];
   return {
     ...found.result,
     deployment: name,
     detail: deployment ? {
-      ...deployment,
-      events: await recentEvents(aws, deployment),
-      changeSets: await pendingChangeSets(aws, deployment),
+      ...deployment, events, changeSets,
       local: localState(deployment, found.stacks),
     } : undefined,
   };
