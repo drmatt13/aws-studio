@@ -97,7 +97,14 @@ output handles or working directories.
 
 Docker images own dependencies and generated database artifacts. The development and
 database migration images copy `packages/aws-studio/database/` before they run app
-database tooling. `docker-compose.yml` plus generated service projection and override conventions define Watch delivery; never mount the whole checkout over image dependencies. Postgres uses tmpfs. Stopping it clears rows. Preserve detached legacy volumes. Run development Create hooks manually to seed new rows. `LocalImageJanitor` in [images.ts](../../../packages/aws-studio/local/invocation/src/images.ts) keeps current/in-use images and removes only superseded labeled project images, unforced. Legacy images without a project label are preserved because ownership cannot be established. New runner build paths must preserve names/labels.
+database tooling. The development [Dockerfile](../../../packages/aws-studio/dev/Dockerfile) keys its
+`npm ci` layer by what decides the dependencies, never by the framework's bytes: its `release-inputs`
+stage writes `/install` (root manifest, lockfile and a stand-in for the framework holding only what npm
+reads) and `/framework` (the real framework, manifest and lockfile), which is copied after the install.
+That stage makes the integrity check npm would have made on the archive, so keep it when changing either.
+Copying the app's own lockfile or `vendor/` before the install turns every framework update back into a
+full reinstall of several minutes; [development-image.test.ts](../../../packages/aws-studio/test/development-image.test.ts)
+runs the stage to prevent that. `docker-compose.yml` plus generated service projection and override conventions define Watch delivery; never mount the whole checkout over image dependencies. Postgres uses tmpfs. Stopping it clears rows. Preserve detached legacy volumes. Run development Create hooks manually to seed new rows. `LocalImageJanitor` in [images.ts](../../../packages/aws-studio/local/invocation/src/images.ts) keeps current/in-use images and removes only superseded labeled project images, unforced. Legacy images without a project label are preserved because ownership cannot be established. New runner build paths must preserve names/labels.
 
 Studio can start Docker Desktop when its `docker desktop` plugin is available.
 That launcher starts an independent application, uses the CLI's 120-second timeout,

@@ -597,6 +597,11 @@ The development Dockerfile pins its Node base and Docker CLI/buildx sources by
 multi-platform manifest digest. Review both architectures and rebuild before
 updating these references.
 
+The image installs npm dependencies before it receives the framework, so an updated
+framework archive reuses them and rebuilds in seconds. A changed lockfile, workspace manifest,
+framework version or framework dependency installs them again. The build stops when the vendored
+archive is not the one package-lock.json names; run `npm install` after replacing it.
+
 The image owns Linux dependencies and generated database artifacts. It stages the app’s
 tracked framework projections before Prisma generation, then generates framework projections
 from the complete source. Postgres uses tmpfs at /var/lib/postgresql/data. Do not mount host node_modules or the whole checkout over
