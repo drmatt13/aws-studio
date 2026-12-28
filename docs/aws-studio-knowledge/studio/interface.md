@@ -198,7 +198,8 @@ The Development map's **Local runtime** switch starts/stops the checkout's actua
 compute through the existing operations pipeline. An idle card appears only after the selected
 development deployment is verified complete in the selected account and region. An ownership
 conflict or stale recovery record alone never shows it. Confirmed deployment absence hides
-the card; actual active checkout work stays reachable if AWS evidence becomes unavailable.
+an idle card. While the runtime is on, starting or stopping, the card stays until it is off, even
+if its deployment was deleted or AWS evidence becomes unavailable.
 The card fades in as it appears and fades out before it is removed, including when the map
 leaves Development.
 It is disabled until the selected

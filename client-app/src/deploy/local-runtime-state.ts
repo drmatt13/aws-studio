@@ -8,14 +8,13 @@ export function localRuntimeActive(local: LocalRunView | undefined): boolean {
 }
 
 /** An idle runtime belongs on the map only after its development deployment exists.
- * Active checkout work stays reachable for Stop when AWS cannot be observed.
+ * Active checkout work stays reachable for Stop until it is off, whether its deployment
+ * was deleted or AWS cannot be observed.
  * A foreign project's ownership conflict never establishes a local session.
  */
 export function runtimeVisible(input: Parameters<typeof deploymentPresence>[0] & { readonly engaged: boolean }): boolean {
-  const presence = deploymentPresence(input);
-  if (presence.state === "absent") return false;
   return input.engaged || input.scope.mode === "dev" && input.availability === "available"
-    && !input.retained && presence.state === "deployed"
+    && !input.retained && deploymentPresence(input).state === "deployed"
     && Boolean(input.status?.detail?.stacks.every(stack => ["CREATE_COMPLETE", "UPDATE_COMPLETE", "IMPORT_COMPLETE"].includes(stack.status)));
 }
 

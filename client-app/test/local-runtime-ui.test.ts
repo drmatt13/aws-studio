@@ -225,7 +225,7 @@ test("the map hides idle local runtime until the selected development deployment
       status: { ...status, detail: { ...status.detail!, state: { ...status.detail!.state, kind } } } as StatusView })),
   ]) assert.equal(runtimeVisible({ ...input, engaged: false }), false);
   const absent = { ...eligibility, status: { ...status, detail: { ...status.detail!, state: { kind: "absent" } } } as StatusView };
-  assert.equal(runtimeVisible({ ...absent, engaged: true }), false, "confirmed absence hides the runtime card");
+  assert.equal(runtimeVisible({ ...absent, engaged: true }), true, "a deleted deployment never takes away the switch that turns the runtime off");
   assert.equal(runtimeVisible({ ...eligibility, status: undefined, engaged: true }), true, "active local work remains stoppable when AWS is unavailable");
 });
 
