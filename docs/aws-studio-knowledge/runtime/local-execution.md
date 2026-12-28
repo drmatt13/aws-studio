@@ -191,7 +191,15 @@ refreshes an older idle host before reading runtime state or admitting a runtime
 so newly loaded UI cannot consume stale lifecycle or start/reconnect semantics. The
 handoff verifies the host's process identity and refuses active or uncertain operations;
 support processes close gracefully and reconnect under the replacement host. Containers,
-legacy volumes and journals are preserved. Temporary rows are lost if Postgres stops. A missing lifecycle verdict keeps startup
+legacy volumes and journals are preserved. Temporary rows are lost if Postgres stops.
+
+The host also outlives edits to Studio itself. Before an operation, Studio asks a host that reports
+`refreshable` to make way (`/ping?refresh=1`). An idle host whose loaded source files changed answers
+`retiring`, closes, and the client starts a current one for that same operation. A host that owns a watcher,
+web client, log follower or operation stays until the runtime is off, so a running runtime keeps the code it
+started with. Status reads never ask, so saving a Studio file restarts nothing.
+
+A missing lifecycle verdict keeps startup
 disabled and displays **Checking…**, never **Stopped**.
 `GET /api/deploy/local` observes this checkout's Compose project, managed watch/client,
 exported destination and captured run binding; it performs no AWS reads. Existing containers
@@ -233,12 +241,18 @@ CLI as before; no command that changes something is ever answered there.
 **A session is application compute.** `activeContainerCount` counts only compute: the API and
 WebSocket servers, the invocation runner, framework services and runner work. `postgres`,
 `pgadmin` and `prisma-verify` (`isInfrastructureService` in [local.ts](../../../client-app/server/deploy/local.ts))
-are database infrastructure: their `restart: unless-stopped` policies make Docker revive them
-after an engine restart, so their being up says nothing about a session. After a Docker restart
+are database infrastructure: Docker revives Postgres after an engine restart (`restart: unless-stopped`)
+and pgAdmin runs only for whoever opened it, so their being up says nothing about a session. After a Docker restart
 the runtime is therefore Stopped, not "partially running", and the development-resource guard
 (`assertStopped`) and Start admission share that definition, so Stopped never coexists with a
 "stop local runtime first" refusal. Stopping an engaged runtime still stops every container,
 infrastructure included. An idle checkout reads no Compose configuration.
+
+**pgAdmin is on demand.** Its service has the `pgadmin` Compose profile and no restart policy, so neither a
+start nor Docker launches it. `LocalEnvironment.openPgAdmin` (`POST /api/deploy/local/pgadmin`) requires a running
+runtime and database, runs Compose with `--no-deps` so the in-memory Postgres is never recreated, and returns the
+loopback address once pgAdmin answers. It is not a runtime operation and does not affect readiness. If the runtime is
+turned off meanwhile, the new container is stopped.
 
 When compute is positively gone (Docker restarted or quit, every container stopped) and no
 operation is in flight, the host retires the watcher, web client and log follower that belonged

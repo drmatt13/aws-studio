@@ -84,7 +84,7 @@ for (const missing of [".env", ".framework/local/resources.json", "client-app/.e
     assert.equal(view.observationProblem, undefined);
     assert.equal(view.readiness?.state, "blocked", "there is no separate setup state: live compute that cannot be managed is a runtime that needs attention");
     assert.match(view.readiness!.message, /Stop local runtime, then start it again/);
-    assert.match(view.readiness!.message, /database data is preserved/);
+    assert.doesNotMatch(view.readiness!.message, /data/, "stopping clears an in-memory database");
     await assert.rejects(() => f.local.assertRecoverable(), /needs local development settings/);
     assert.ok(f.calls.every(args => ["ps", "inspect"].includes(args[0]!)), "missing exports are detected before Compose or process startup");
     f.setStopped();

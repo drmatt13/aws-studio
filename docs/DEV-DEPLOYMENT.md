@@ -485,8 +485,8 @@ Activity shows startup steps and logs. The switch reports **Running** only after
 container and client readiness checks pass. Every start regenerates root `.env`, the
 local resource manifest and the development client environment from that verified
 deployment; authored inputs stay in `cdk-app/.env.dev`. A failed startup can leave
-containers running; the switch stays on with **Needs attention** until you turn it off,
-preserving containers and data. A running runtime shows **Restart to apply changes** when the exported
+containers running; the switch stays on with **Needs attention** until you turn it off, which also
+clears the in-memory local database. A running runtime shows **Restart to apply changes** when the exported
 settings or a database
 input — `package.json` (scripts excepted), `package-lock.json`, `packages/database/package.json`,
 the Prisma config and its imports, the contract or migration history — changed after
@@ -567,7 +567,13 @@ must access the same AWS account.
 
 Compose runs postgres, local database preparation, the local API/WebSocket servers, invocation runner,
 the declared services (generated into docker-compose.services.yml; see
-[Framework](FRAMEWORK.md#local-service-containers)), WebSocket tester, and pgAdmin. Postgres and pgAdmin listen on 127.0.0.1 only.
+[Framework](FRAMEWORK.md#local-service-containers)), and WebSocket tester. Postgres listens on 127.0.0.1 only.
+
+pgAdmin starts only when you open it: **Local runtime → Details → Open pgAdmin** in Studio, or
+`docker compose --profile pgadmin up --detach --no-deps pgadmin`. `--no-deps` keeps Compose from
+recreating Postgres, whose data is in memory. It listens on `127.0.0.1:PGADMIN_HOST_PORT`; sign in as
+`admin@local.dev`. Its password and the local database's are both `password`. Stopping development in Studio stops it too.
+
 Each Node Lambda you call keeps a warm process for its next call, as a warm Lambda does, up
 to LOCAL_LAMBDA_WARM_MAX processes, each stopped after LOCAL_LAMBDA_WARM_IDLE_SECONDS idle;
 set LOCAL_LAMBDA_WARM=false in cdk-app/.env.dev to start every call cold. See

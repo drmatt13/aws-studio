@@ -2,6 +2,7 @@ import path from "node:path";
 import type { AccountContext, AwsProfileInfo, DeployMode, DockerView, DriftView, JobView, OperationKind, OperationRequest, TargetView } from "../../shared/deploy";
 import type { JobManager, JobSpec, JobStep } from "./jobs";
 import { LOCAL_START_STEPS, LOCAL_STOP_STEPS, type LocalProcessKind } from "../../shared/operations";
+import { readLocalDatabases } from "../database";
 import { LocalRuntimeConflict, type LocalEnvironment } from "./local";
 import { AwsObserver } from "./observe";
 import type { PlanStore, TeardownStore } from "./plans";
@@ -435,7 +436,7 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     const assertExports = () => {
       const exported = context.local.exported();
       if (exported.deployment !== name || exported.account !== account || exported.region !== selectedRegion || !exported.client) throw new Error("This machine's exported settings do not match the verified development destination. Export its outputs again before starting local runtime.");
-      if (hadActiveCompute && projectAtStart !== (context.local.configuredProject ?? context.local.project)) throw new Error("App name changed during startup. Stop local runtime before starting the newly configured project. The existing project's containers and data are preserved.");
+      if (hadActiveCompute && projectAtStart !== (context.local.configuredProject ?? context.local.project)) throw new Error("App name changed during startup. Stop local runtime before starting the newly configured project.");
     };
     const steps: JobStep[] = [{
       label: LOCAL_START_STEPS.verify,
@@ -511,7 +512,7 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     return {
       kind: "local-start", title: `Start development against ${name}`, params: { deployment: name, profile: credentials.name, mode: "dev", ...(selectedAccount ? { account: selectedAccount } : {}), ...(selectedRegion ? { region: selectedRegion } : {}), export: true },
       deployment: name, locks: ["local", "exports"], steps,
-      cancelNote: "Stopped starting. Containers already started keep running; stop development to stop them. Their data is preserved.",
+      cancelNote: "Stopped starting. Containers already started keep running; stop development to stop them.",
       onSettled: () => {
         // A start that never got its containers up leaves no web client behind.
         if (warmingClient) context.jobs.cancel(warmingClient);
@@ -541,7 +542,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
             const result = await context.run(context.tools.docker(["stop", ...ids], studioEnvironment(context.env)), { timeoutMs: 120_000 });
             if (result.code !== 0) throw new Error(result.stderr.trim().split(/\r?\n/).pop() || "docker stop failed.");
             step.log(`Stopped ${ids.length} container${ids.length === 1 ? "" : "s"}.`);
-            step.setSummary("Development is stopped. Its containers and data are kept for the next start.");
+            step.setSummary(readLocalDatabases(context.root).services[0]?.temporary
+              ? "Development is stopped. The local database is in memory, so the next start begins with an empty one." : "Development is stopped.");
           },
         },
       ],

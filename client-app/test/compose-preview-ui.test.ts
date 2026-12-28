@@ -448,6 +448,69 @@ test("a restart remedy is offered in Details instead of stop-then-start", async 
   assert.equal(ui.screen.queryByRole("dialog"), null, "Details closes so the switch narrates the rebuild");
 });
 
+const withDatabase = (): LocalRunView => ({ ...runningLocal(), services: [
+  { name: "postgres", container: "fixture-postgres", state: "running", health: "healthy", oneShot: false, ports: "127.0.0.1:5432->5432/tcp" }] });
+/** The tab a click opens. A browser allows it only while the click is being handled. */
+const openedTab = () => {
+  const tab = { document: dom.window.document.implementation.createHTMLDocument(), location: { replaced: "", replace(url: string) { this.replaced = url; } }, closed: false, close() { this.closed = true; } };
+  const requested: string[] = [];
+  dom.window.open = ((url: string) => { requested.push(url); return tab; }) as unknown as typeof dom.window.open;
+  return { tab, requested };
+};
+
+test("one click on Open pgAdmin opens its tab at once and takes it there when pgAdmin answers", async () => {
+  local = withDatabase();
+  const { tab, requested } = openedTab();
+  let ready!: (value: { url: string }) => void;
+  let starts = 0;
+  api.openPgAdmin = () => { starts++; return new Promise(resolve => { ready = resolve; }); };
+  const control = await mount(false);
+  await settled(control);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Local runtime details" }));
+  ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Open pgAdmin" }));
+  assert.deepEqual(requested, [""], "opened by the click itself, so no popup blocker intervenes");
+  assert.match(tab.document.body.textContent ?? "", /Starting pgAdmin/);
+  const pending = await ui.screen.findByRole("button", { name: "Starting pgAdmin…" });
+  assert.equal((pending as HTMLButtonElement).disabled, true);
+  await ui.act(async () => { ready({ url: "http://127.0.0.1:5050" }); });
+  await ui.waitFor(() => assert.equal(tab.location.replaced, "http://127.0.0.1:5050"));
+  assert.ok(await ui.screen.findByRole("button", { name: "Open pgAdmin" }));
+  assert.equal(starts, 1);
+  assert.deepEqual(operations, [], "opening pgAdmin is not a runtime operation");
+});
+
+test("a pgAdmin that cannot start closes its tab and explains why in Details", async () => {
+  local = withDatabase();
+  const { tab } = openedTab();
+  api.openPgAdmin = async () => { throw new Error("pgAdmin did not start: port is already allocated"); };
+  const control = await mount(false);
+  await settled(control);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Local runtime details" }));
+  ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Open pgAdmin" }));
+  assert.ok(await ui.screen.findByText("pgAdmin did not start: port is already allocated"));
+  assert.equal(tab.closed, true);
+  assert.ok(ui.screen.getByRole("button", { name: "Open pgAdmin" }));
+});
+
+test("a browser that blocks the new tab still gets pgAdmin's address", async () => {
+  local = withDatabase();
+  dom.window.open = () => null;
+  api.openPgAdmin = async () => ({ url: "http://127.0.0.1:5050" });
+  const control = await mount(false);
+  await settled(control);
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Local runtime details" }));
+  ui.fireEvent.click(await ui.screen.findByRole("button", { name: "Open pgAdmin" }));
+  assert.ok(await ui.screen.findByText(/blocked the new tab.*http:\/\/127\.0\.0\.1:5050/));
+});
+
+test("pgAdmin is offered only beside a running local database", async () => {
+  const control = await mount(false);
+  await ui.waitFor(() => assert.equal(status(control), "Stopped"));
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Local runtime details" }));
+  await ui.screen.findByRole("dialog");
+  assert.equal(ui.screen.queryByRole("button", { name: "Open pgAdmin" }), null);
+});
+
 test("a runtime that needs attention for another reason keeps Check again and offers no restart", async () => {
   local = { ...runningLocal(), lifecycle: "attention", readiness: { state: "blocked", observedAt: NOW, message: "Needs attention: postgres. Open its logs." } };
   const control = await mount(false);

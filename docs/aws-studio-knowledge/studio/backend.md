@@ -196,6 +196,8 @@ with the host's local jobs for Activity; execution and domain outcome are separa
 The same host owns the local runtime's existing JobManager and native child-process
 supervision. Studio proxies local status and lifecycle intent over the existing private
 IPC; its own observer never restores or cancels the host's active job records.
+An operation first replaces an idle host whose Studio source changed; see
+[Local execution](../runtime/local-execution.md).
 
 An Inspector review sends typed intent and its source revision. The server locates
 the authored syntax, composes candidate text in memory, validates the complete overlay

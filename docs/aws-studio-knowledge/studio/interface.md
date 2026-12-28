@@ -222,7 +222,8 @@ Docker help appears only when that cannot finish alone (Docker missing, unreadab
 failed to start); it keeps the start pending and continues by itself once Docker answers.
 The runtime popover explains blockers or links to Deploy, shows separate container,
 source-watcher and web-client status, and provides an explicit stop for this checkout's
-active runtime. A confirmed foreign-checkout ownership conflict disables lifecycle actions.
+active runtime. While the local database runs, **Open pgAdmin** opens a tab on that click, starts pgAdmin and
+takes the tab there once it answers; a failed start closes the tab and explains itself in the popover. A confirmed foreign-checkout ownership conflict disables lifecycle actions.
 Startup validates the dev destination and compatibility and exports current outputs;
 Activity records its steps and logs. Starting or stopping preserves the tray's current
 mode and open state; **View activity** in runtime details explicitly reveals the job.
@@ -243,7 +244,8 @@ checks, without exports, rebuilds or database writes; compute that is merely war
 observed rather than reconnected. **Check again** retries failed recovery
 without AWS reads. Failed local reads clear the healthy indication. The switch remains on for active or starting/stopping
 work, including partial failures, until shutdown is confirmed. Source changes do not erase
-the checkout's actual runtime evidence. Stopping preserves local containers and data.
+the checkout's actual runtime evidence. Stopping keeps the containers and clears the in-memory local
+database; Activity says so, reading the storage setting from Compose. Never promise that data is kept there.
 Development deploy/destroy/export and cloud-writing preparation actions require shutdown;
 their compact inline notice offers **Stop local runtime** without dismissing an open review.
 Source edits, normal template synthesis and read-only reviews remain available. Every

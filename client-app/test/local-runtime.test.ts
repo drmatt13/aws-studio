@@ -80,6 +80,24 @@ test("local startup validates fresh exact development destination before exports
   } finally { f.dispose(); }
 });
 
+test("stopping says what happens to the local database, from the project's own storage setting", async () => {
+  const stopped = async (postgres?: string) => {
+    const f = fixture(); try {
+      if (postgres) writeFileSync(path.join(f.root, "docker-compose.yml"), `services:\n  postgres: ${postgres}\n`);
+      f.setActive(true);
+      Object.assign(f.context, { run: async () => ({ code: 0, stdout: "", stderr: "" }) });
+      let summary = "";
+      const spec = await buildOperation(f.context, { kind: "local-stop", params: {} });
+      await spec.steps[1]!.run!({ ...step, setSummary: (text: string) => { summary = text; } } as unknown as StepContext);
+      return summary;
+    } finally { f.dispose(); }
+  };
+  assert.equal(await stopped("{ image: postgres, tmpfs: [/var/lib/postgresql/data] }"),
+    "Development is stopped. The local database is in memory, so the next start begins with an empty one.");
+  assert.equal(await stopped("{ image: postgres, volumes: ['data:/var/lib/postgresql/data'] }"), "Development is stopped.");
+  assert.equal(await stopped(), "Development is stopped.");
+});
+
 test("one Compose pass prepares the database and starts the application, because every service already waits for the database", async () => {
   const f = fixture(); try {
     const spec = await prepare(f);

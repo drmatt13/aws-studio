@@ -101,29 +101,39 @@ export class OperationsClient {
 
   private endpoint(): string { return this.socket ??= privateEndpoint(this.root, this.state).socket; }
 
-  private async connected(): Promise<CoordinatorInfo> {
-    const info = await callIpc<CoordinatorInfo>(this.endpoint(), "/ping", undefined, process.platform === "win32" ? 5000 : 1000);
+  private async connected(refresh = false): Promise<CoordinatorInfo> {
+    const ping = (route: string) => callIpc<CoordinatorInfo>(this.endpoint(), route, undefined, process.platform === "win32" ? 5000 : 1000);
+    let info = await ping("/ping");
     if (info.version !== OPERATIONS_VERSION || info.root !== this.root || info.state !== this.state) {
       throw new OperationsError(409, "The running operations coordinator belongs to another protocol or workspace. Preserve running operations before upgrading it.");
     }
+    if (refresh && info.refreshable && !info.retiring) info = await ping("/ping?refresh=1");
+    if (info.retiring) throw Object.assign(new Error("The checkout host is making way for a current one."), { code: "ECONNREFUSED" });
     return info;
   }
 
-  private async ensure(): Promise<CoordinatorInfo> {
+  /** `refresh` asks an idle host that runs older code to make way first. Reads never do, so saving a file restarts nothing. */
+  private async ensure(refresh = false): Promise<CoordinatorInfo> {
     if (this.closed) throw new OperationsError(503, "This operations observer is closed.");
+    // A read's connection attempt did not ask for current code.
+    if (refresh) while (this.starting) await this.starting.catch(() => {});
     if (this.starting) return this.starting;
     this.starting = (async () => {
-      try { return await this.connected(); } catch (error) {
+      try { return await this.connected(refresh); } catch (error) {
         if (error instanceof OperationsError) throw error;
         const code = (error as NodeJS.ErrnoException).code;
         if (!["ENOENT", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(code ?? "")) throw error;
       }
       let launchError: Error | undefined;
-      const child = spawn(process.execPath, ["--import", loader, coordinator, this.root, this.state], {
-        cwd: this.root, env: this.env, detached: true, stdio: "ignore", windowsHide: true,
-      });
-      child.once("error", error => { launchError = error; });
-      child.unref();
+      const launch = () => {
+        const child = spawn(process.execPath, ["--import", loader, coordinator, this.root, this.state], {
+          cwd: this.root, env: this.env, detached: true, stdio: "ignore", windowsHide: true,
+        });
+        child.once("error", error => { launchError = error; });
+        child.unref();
+        return child;
+      };
+      let child = launch();
       // Another Studio may launch simultaneously. The SQLite coordinator lease chooses one.
       for (let attempt = 0; attempt < 100; attempt++) {
         if (launchError) throw new OperationsError(503, "The operations coordinator could not be started.");
@@ -131,14 +141,16 @@ export class OperationsClient {
         try { return await this.connected(); } catch (error) {
           if (error instanceof OperationsError && error.status === 409) throw error;
         }
+        // It found a retiring host still finishing its last reads and left the checkout to it.
+        if (child.exitCode === 0) child = launch();
       }
       throw new OperationsError(503, "The independent operations coordinator did not start. Check private state permissions and the installed Node runtime; existing operations were not restarted.");
     })().finally(() => { this.starting = undefined; });
     return this.starting;
   }
 
-  async ensureCapability(capability: Capability): Promise<void> {
-    const info = await this.ensure();
+  async ensureCapability(capability: Capability, refresh = false): Promise<void> {
+    const info = await this.ensure(refresh);
     if (supports(info, capability)) return;
     const endpoint = privateEndpoint(this.root, this.state);
     let upgrading = hostUpgrades.get(endpoint.socket);
@@ -218,7 +230,8 @@ export class OperationsClient {
   }
 
   private async call<T>(route: string, body?: unknown, capability?: Capability): Promise<T> {
-    if (capability) await this.ensureCapability(capability); else await this.ensure();
+    const operation = body !== undefined;
+    if (capability) await this.ensureCapability(capability, operation); else await this.ensure(operation);
     try { return await callIpc<T>(this.endpoint(), route, body); }
     catch (error) {
       // A coordinator can exit between the observational ping and this read.

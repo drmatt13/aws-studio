@@ -23,10 +23,9 @@ const dockerJob = (status: JobView["status"]): JobView => ({
 for (const width of [1440, 390]) test(`Docker-revived infrastructure alone reads Stopped, and Start is a normal start at ${width}px`, async ({ page, studio }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   const runtime = installLocalRuntime(studio);
-  // After a Docker restart only restart-policy database containers are back. No compute: the runtime is off.
+  // After a Docker restart only the restart-policy database container is back. No compute: the runtime is off.
   const revived = { ...localRuntimeView(), exported: { client: false },
-    services: [{ name: "postgres", container: "fixture-postgres", state: "running", health: "healthy" as const, oneShot: false, ports: "127.0.0.1:5432->5432/tcp" },
-      { name: "pgadmin", container: "fixture-pgadmin", state: "running", oneShot: false, ports: "127.0.0.1:5050->80/tcp" }] };
+    services: [{ name: "postgres", container: "fixture-postgres", state: "running", health: "healthy" as const, oneShot: false, ports: "127.0.0.1:5432->5432/tcp" }] };
   runtime.set(revived);
   await studio.goto();
   await expect(cardFor(page)).toContainText("Stopped");
@@ -48,13 +47,41 @@ for (const width of [1440, 390]) test(`Docker-revived infrastructure alone reads
   await expectActivityClosed(page);
 });
 
+for (const width of [1440, 390]) test(`one click opens pgAdmin in its own tab at ${width}px`, async ({ page, context, studio }, testInfo) => {
+  await page.setViewportSize({ width, height: 900 });
+  const runtime = installLocalRuntime(studio);
+  const running = localRuntimeView("ready");
+  runtime.set({ ...running, services: [...running.services,
+    { name: "postgres", container: "fixture-postgres", state: "running", health: "healthy", oneShot: false, ports: "127.0.0.1:5432->5432/tcp" }] });
+  let answer!: () => void, starts = 0;
+  const ready = new Promise<void>(resolve => { answer = resolve; });
+  studio.reply("POST", "/api/deploy/local/pgadmin", async route => { starts++; await ready; await route.fulfill({ json: { url: "http://127.0.0.1:5050" } }); });
+  await context.route("http://127.0.0.1:5050/**", route => route.fulfill({ contentType: "text/html", body: "<title>pgAdmin 4</title><h1>Login</h1>" }));
+  await studio.goto();
+  await detailsFor(page).click();
+  const details = page.getByRole("dialog", { name: "Local runtime" });
+  await expect(details).toContainText("Sign in to pgAdmin as admin@local.dev");
+  await assertAccessible(page);
+  await page.screenshot({ path: testInfo.outputPath("pgadmin-details.png"), fullPage: true });
+  const opened = page.waitForEvent("popup");
+  await details.getByRole("button", { name: "Open pgAdmin" }).click();
+  const tab = await opened;
+  await expect(tab.locator("body")).toContainText("Starting pgAdmin");
+  await expect(details.getByRole("button", { name: "Starting pgAdmin…" })).toBeDisabled();
+  answer();
+  await expect(tab.getByRole("heading", { name: "Login" })).toBeVisible();
+  await expect(details.getByRole("button", { name: "Open pgAdmin" })).toBeEnabled();
+  expect(starts).toBe(1);
+  expect(runtime.submitted).toEqual([]);
+});
+
 for (const width of [1440, 390]) test(`live compute without exported settings needs attention, stays stoppable and restarts cleanly at ${width}px`, async ({ page, studio }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   const runtime = installLocalRuntime(studio);
   runtime.set({ ...localRuntimeView("blocked"), exported: { client: false }, watch: { running: false }, client: { running: false },
     binding: undefined, profile: undefined, startedBy: "outside",
     readiness: { state: "blocked", observedAt: NOW,
-      message: "This checkout needs local development settings. Stop local runtime, then start it again to generate settings from your Development deployment. Existing database data is preserved." } });
+      message: "This checkout needs local development settings. Stop local runtime, then start it again to generate settings from your Development deployment." } });
   await studio.goto();
   await expect(cardFor(page)).toContainText("Needs attention");
   await expect(page.locator("body")).not.toContainText("Setup needed");
@@ -67,7 +94,7 @@ for (const width of [1440, 390]) test(`live compute without exported settings ne
   await page.keyboard.press("Enter");
   const help = page.getByRole("dialog", { name: "Local runtime", exact: true });
   await expect(help).toContainText("Stop local runtime, then start it again");
-  await expect(help).toContainText("Existing database data is preserved");
+  await expect(help).toContainText("generate settings from your Development deployment");
   await help.getByRole("button", { name: "Check again", exact: true }).click();
   expect(runtime.submitted).toEqual([]);
   await assertAccessible(page);

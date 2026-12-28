@@ -203,4 +203,8 @@ export interface CoordinatorInfo {
   /** Capability of the running host; journal and IPC version remain unchanged. */
   readonly localRuntime?: 1 | typeof LOCAL_RUNTIME_CAPABILITY;
   readonly deploymentTargets?: typeof DEPLOYMENT_TARGETS_CAPABILITY;
+  /** Asked before an operation, this host makes way when it is idle and its code changed. Older hosts refuse the question. */
+  readonly refreshable?: true;
+  /** This host is closing so that one with current code can take over; send it nothing. */
+  readonly retiring?: true;
 }

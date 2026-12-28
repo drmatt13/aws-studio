@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -48,6 +48,22 @@ function coordinatorLease(directory: string): (() => void) | undefined {
   };
 }
 
+/** The files this process runs from. A host outlives Studio for days, while Studio's code moves on. */
+const loadedSources = () => Object.keys(require.cache).filter(file => !file.includes(`${path.sep}node_modules${path.sep}`));
+
+/** Whether a file has changed since this process loaded it. */
+function sourceObserver(files: () => readonly string[]): () => boolean {
+  const seen = new Map<string, string>();
+  const changed = () => files().filter(file => {
+    let stamp = "missing";
+    try { const { mtimeMs, size } = statSync(file); stamp = `${mtimeMs}:${size}`; } catch { /* A removed file is a change. */ }
+    if (!seen.has(file)) seen.set(file, stamp);
+    return seen.get(file) !== stamp;
+  }).length > 0;
+  changed();
+  return changed;
+}
+
 async function body(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -70,7 +86,8 @@ function requestIntent(value: unknown): OperationRequest {
   return { kind: request.kind, params: request.params, requestKey: request.requestKey };
 }
 
-export async function startCoordinator(rootInput: string, stateInput: string, options: { readonly runtime?: DeployServiceOptions } = {}): Promise<{ close(): Promise<void> }> {
+export async function startCoordinator(rootInput: string, stateInput: string, options: { readonly runtime?: DeployServiceOptions; readonly sources?: () => readonly string[] } = {}): Promise<{ close(): Promise<void> }> {
+  const sourceChanged = sourceObserver(options.sources ?? loadedSources);
   process.umask(0o077);
   mkdirSync(path.resolve(stateInput), { recursive: true, mode: 0o700 });
   const root = realpathSync(rootInput), state = realpathSync(stateInput);
@@ -85,6 +102,17 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
   let lastRequest = Date.now();
   let closeRunner: () => Promise<void> = async () => {};
   let submissions = Promise.resolve();
+  let admitting = 0;
+  /** Admit one operation at a time. A closing host takes none, so a refused request was never performed. */
+  const admit = async (work: () => Promise<JobView>): Promise<JobView> => {
+    admitting++;
+    const submitted = submissions.then(() => {
+      if (closing) throw new OperationsError(503, "The checkout host is stopping. Retry in a moment.");
+      return work();
+    });
+    submissions = submitted.then(() => {}, () => {});
+    try { return await submitted; } finally { admitting--; }
+  };
   let storageProblem: unknown;
   let admittingIndependent = false;
   // The existing checkout host owns local support processes too. Studio clients
@@ -93,6 +121,9 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
   let runtime: DeployService | undefined;
   const localRuntime = () => runtime ??= new DeployService(root, () => {}, { ...options.runtime, stateDirectory: state, operations: false,
     observeExistingContainers: true, runtimeBlocked });
+  /** Nothing here would be interrupted: no operation, and no watcher or web client this process owns. */
+  const replaceable = () => !admitting && !runtime?.jobs.running().length
+    && !store.list().some(job => ["accepted", "dispatching", "running"].includes(job.execution ?? ""));
   let runtimeActive = false;
   let runtimeObservedAt = 0;
   const dispatch = (job: JobView) => {
@@ -154,7 +185,12 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
       lastRequest = Date.now();
       if (request.headers["x-operations-version"] !== String(OPERATIONS_VERSION)) throw new OperationsError(409, "Operations protocol mismatch.");
       const url = new URL(request.url ?? "/", "http://local");
-      if (request.method === "GET" && url.pathname === "/ping") return { version: OPERATIONS_VERSION, pid: process.pid, root, state, localRuntime: LOCAL_RUNTIME_CAPABILITY, deploymentTargets: DEPLOYMENT_TARGETS_CAPABILITY };
+      if (request.method === "GET" && url.pathname === "/ping") {
+        // Asked before an operation: an idle host running older code makes way for a current one.
+        if (url.searchParams.has("refresh") && !closing && replaceable() && sourceChanged()) void closeRunner();
+        return { version: OPERATIONS_VERSION, pid: process.pid, root, state, localRuntime: LOCAL_RUNTIME_CAPABILITY, deploymentTargets: DEPLOYMENT_TARGETS_CAPABILITY, refreshable: true,
+          ...(closing ? { retiring: true as const } : {}) };
+      }
       if (storageProblem) throw new OperationsError(503, "Operation storage or recovery is unavailable. Preserve its files; no uncertain work will be restarted.");
       if (request.method === "GET" && url.pathname === "/local/status") return localRuntime().localStatus(url.searchParams.get("force") === "1");
       if (request.method === "POST" && url.pathname === "/local/perform") {
@@ -165,14 +201,7 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
         // Record stop intent before joining either admission queue. An earlier
         // discovery may be awaiting Docker and must not start processes afterward.
         if (intent.kind === "local-stop") localRuntime().local.markStopped();
-        let result!: JobView;
-        const submitted = submissions.then(async () => {
-          if (closing) throw new OperationsError(503, "The checkout host is stopping.");
-          result = await localRuntime().perform(intent);
-        });
-        submissions = submitted.then(() => {}, () => {});
-        await submitted;
-        return result;
+        return admit(() => localRuntime().perform(intent));
       }
       if (request.method === "GET" && url.pathname === "/operations") return [...store.list(), ...(runtime?.jobs.list() ?? [])].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
       if (request.method === "POST" && url.pathname === "/submit") {
@@ -180,27 +209,21 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
         try { value = JSON.parse(authenticated.body); } catch { throw new OperationsError(400, "An operation request must be JSON."); }
         const intent = requestIntent(value);
         validateRequest(intent);
-        let result!: JobView;
-        const submitted = submissions.then(async () => {
-          if (closing) throw new OperationsError(503, "The coordinator is stopping; retry this request key after reconnecting.");
+        return admit(async () => {
           const previous = store.findRequest(intent.requestKey!);
           if (previous) {
             if (canonicalRequest(previous.intent.request) !== canonicalRequest(intent)) throw new OperationsError(409, "This request key already identifies different operation intent.");
-            result = previous.view;
-            return;
+            return previous.view;
           }
           admittingIndependent = true;
           try {
             if (runtime?.jobs.running().some(job => !isLocalProcessKind(job.kind))) throw new OperationsError(409, "A local workspace operation is running. Wait for it before starting independent work.");
             const prepared = await prepareIntent(root, state, intent);
-            result = store.accept(prepared, intent.requestKey!);
-            dispatch(result);
-            result = store.get(result.id)!.view;
+            const accepted = store.accept(prepared, intent.requestKey!);
+            dispatch(accepted);
+            return store.get(accepted.id)!.view;
           } finally { admittingIndependent = false; }
         });
-        submissions = submitted.then(() => {}, () => {});
-        await submitted;
-        return result;
       }
       const match = /^\/operations\/([A-Za-z0-9-]+)(?:\/(log|events|cancel))?$/.exec(url.pathname);
       if (!match) throw new OperationsError(404, "No such operations endpoint.");
@@ -232,8 +255,8 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
     await reconcile();
   } catch (error) { server.close(); await runtime?.dispose(); closeIpcAuthentication(endpoint.socket); store.close(); release(); throw error; }
   const interval = setInterval(reconcile, 1000);
-  closeRunner = async () => {
-    if (closing) return;
+  let closed: Promise<void> | undefined;
+  closeRunner = () => closed ??= (async () => {
     closing = true;
     clearInterval(interval);
     await submissions;
@@ -243,7 +266,7 @@ export async function startCoordinator(rootInput: string, stateInput: string, op
     store.close();
     // Closing this server removes its socket before releasing singleton ownership.
     release();
-  };
+  })();
   return { close: closeRunner };
 }
 

@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { after, before, test } from "node:test";
 import { OperationsClient } from "../server/operations/client";
 import { startCoordinator } from "../server/operations/coordinator";
-import { privateEndpoint } from "../server/operations/ipc";
+import { callIpc, privateEndpoint, type CoordinatorInfo } from "../server/operations/ipc";
 import type { CommandSpec, Runner } from "../server/deploy/process";
 import type { DeployServiceOptions } from "../server/deploy/service";
 import type { LocalProcessKind } from "../shared/operations";
@@ -40,7 +40,7 @@ async function unusedPort(): Promise<number> {
 }
 
 /** Real IPC and real supervised child processes; Docker/AWS are never invoked. */
-async function fixture(options: { readonly staleJobs?: boolean; readonly warming?: boolean; readonly controlledWatchExit?: boolean; readonly missingExports?: boolean; readonly dockerRestarted?: boolean; readonly warmupLimitMs?: number; readonly exitingLogs?: boolean; readonly worker?: boolean } = {}) {
+async function fixture(options: { readonly staleJobs?: boolean; readonly warming?: boolean; readonly controlledWatchExit?: boolean; readonly missingExports?: boolean; readonly dockerRestarted?: boolean; readonly warmupLimitMs?: number; readonly exitingLogs?: boolean; readonly worker?: boolean; readonly sources?: () => readonly string[] } = {}) {
   const project = JSON.parse(readFileSync(path.join(root, "cdk-app", "cdk.json"), "utf8")).context?.["framework:app"];
   assert.ok(typeof project === "string" && project, "The prepared project must author its Compose name.");
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-runtime-host-")));
@@ -128,7 +128,7 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
     file: process.execPath, args: ["-e", program, kind, pidLog, String(port), options.controlledWatchExit ? watchExitFile : "", options.exitingLogs ? "1" : "0"], cwd: directory, env: environment, display: `runtime fixture ${kind}`,
   })]));
   const runtime: DeployServiceOptions = { env, run, managed };
-  let coordinator = await startCoordinator(root, state, { runtime });
+  let coordinator = await startCoordinator(root, state, { runtime, sources: options.sources });
   const clients: OperationsClient[] = [];
   const client = () => { const observer = new OperationsClient(root, state, env); clients.push(observer); return observer; };
   const processes = () => existsSync(pidLog) ? readFileSync(pidLog, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { kind: LocalProcessKind; pid: number }) : [];
@@ -159,6 +159,22 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
     },
   };
 }
+
+test("a running local runtime keeps its host after Studio's code changed, until it is off", { timeout: 45_000 }, async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "studio-host-source-")), source = path.join(directory, "host.ts");
+  writeFileSync(source, "export const version = 1;\n");
+  const f = await fixture({ sources: () => [source] });
+  const refresh = () => callIpc<CoordinatorInfo>(privateEndpoint(root, f.state).socket, "/ping?refresh=1", undefined, 5000);
+  try {
+    const observer = f.client();
+    await eventually(() => f.managedJobs(observer), jobs => jobs.length === 3);
+    writeFileSync(source, "export const version = 2; // edited\n");
+    assert.equal((await refresh()).retiring, undefined, "its watcher and web client must not be interrupted");
+    const stop = await observer.localPerform({ kind: "local-stop", params: {} });
+    await eventually(() => observer.list(), jobs => jobs.some(job => job.id === stop.id && job.status === "succeeded"));
+    assert.equal((await refresh()).retiring, true);
+  } finally { await f.dispose(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("a recloned checkout with surviving compute needs attention without a failed automatic recovery, and can be stopped", { timeout: 45_000 }, async () => {
   const f = await fixture({ missingExports: true });

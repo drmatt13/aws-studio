@@ -43,9 +43,9 @@ export class LocalRuntimeConflict extends Error {
 const isActiveContainerState = (state: string) => ["running", "restarting", "paused", "removing"].includes(state);
 
 /**
- * Database-tier services. Their restart policies (`restart: unless-stopped`) make Docker bring
- * them back on its own after an engine restart, so their being up says nothing about whether a
- * local runtime session exists. Only application compute (API/WebSocket servers, the invocation
+ * Database-tier services. Docker brings Postgres back on its own after an engine restart
+ * (`restart: unless-stopped`) and pgAdmin runs only for whoever opened it, so their being up says
+ * nothing about whether a local runtime session exists. Only application compute (API/WebSocket servers, the invocation
  * runner, framework services, runner work) is a session; stopping the runtime still stops these.
  */
 const INFRASTRUCTURE_SERVICES: ReadonlySet<string> = new Set(["postgres", "pgadmin", "prisma-verify"]);
@@ -56,6 +56,10 @@ export const isInfrastructureService = (name: string | undefined): boolean => na
  * second or two, so only a problem that outlives this is reported as one.
  */
 export const TRANSIENT_GRACE_MS = 5000;
+
+/** pgAdmin's first start downloads its image. Every start builds its settings: about 20 s, several times that on a busy machine. */
+const PGADMIN_START_MS = 600_000;
+const PGADMIN_READY_MS = 180_000;
 
 type Readiness = NonNullable<LocalRunView["readiness"]>;
 type ManagedProcesses = { readonly watch: ManagedProcessView; readonly client: ManagedProcessView };
@@ -135,6 +139,7 @@ export class LocalEnvironment {
   get project(): string { return this.runRecord()?.project ?? this.configuredProject; }
   private readonly recordFile: string;
   private readonly databaseReadiness: LocalDatabaseReadiness;
+  private pgAdmin?: Promise<{ readonly url: string }>;
   private disabled?: { readonly revision: string; readonly promise: Promise<ReadonlySet<string>> };
 
   constructor(
@@ -208,7 +213,7 @@ export class LocalEnvironment {
   /** Compute can survive a checkout losing its ignored exports (a reclone); it cannot be reconnected without them. */
   setupProblem(): string | undefined {
     return [".env", ".framework/local/resources.json", "client-app/.env.development.local"].some(file => !existsSync(path.join(this.exportDirectory, file)))
-      ? "This checkout needs local development settings. Stop local runtime, then start it again to generate settings from your Development deployment. Existing database data is preserved."
+      ? "This checkout needs local development settings. Stop local runtime, then start it again to generate settings from your Development deployment."
       : undefined;
   }
 
@@ -268,6 +273,42 @@ export class LocalEnvironment {
       throw new LocalRuntimeConflict("The local invocation runner is unavailable on its loopback port.");
     }
     return `http://127.0.0.1:${port}`;
+  }
+
+  /** Start pgAdmin beside the running database unless it is already up, and return its address once it answers. */
+  openPgAdmin(): Promise<{ readonly url: string }> {
+    return this.pgAdmin ??= this.startPgAdmin().finally(() => { this.pgAdmin = undefined; });
+  }
+
+  private async startPgAdmin(): Promise<{ readonly url: string }> {
+    let services = this.runRecord()?.stopped ? [] : await this.services();
+    const running = (name: string) => services.find(service => service.name === name && service.state === "running");
+    if (!running("postgres") || !services.some(service => isActiveContainerState(service.state) && !isInfrastructureService(service.name)))
+      throw new LocalRuntimeConflict("Turn on Local runtime to open pgAdmin.");
+    if (!running("pgadmin")) {
+      // --no-deps: Compose must never recreate Postgres here, because its data is in memory.
+      const started = await this.run(this.tools.docker(["compose", "--project-directory", this.root, "--project-name", this.project,
+        "--profile", "pgadmin", "up", "--detach", "--no-deps", "pgadmin"], { ...this.env, COMPOSE_PROFILES: "" }), { timeoutMs: PGADMIN_START_MS });
+      if (started.code !== 0) throw new Error(`pgAdmin did not start: ${started.stderr.trim().split(/\r?\n/).pop() || "check Docker and try again."}`);
+    }
+    for (const deadline = Date.now() + PGADMIN_READY_MS;;) {
+      services = await this.services();
+      const container = running("pgadmin");
+      if (this.runRecord()?.stopped) {
+        // The stop may have listed its containers before this one existed.
+        if (container) await this.run(this.tools.docker(["stop", container.id], this.env), { timeoutMs: 60_000 });
+        throw new LocalRuntimeConflict("Local runtime was turned off while pgAdmin was starting.");
+      }
+      if (!container) throw new Error("pgAdmin stopped while it was starting. Try again, or inspect its container's logs in Docker.");
+      const port = /(?:^|, )127\.0\.0\.1:(\d+)->80\/tcp/.exec(container.ports)?.[1];
+      if (!port) throw new Error("pgAdmin is running without its loopback port. Stop its container in Docker, then open it again.");
+      const url = `http://127.0.0.1:${port}`;
+      const answers = await fetch(`${url}/misc/ping`, { signal: AbortSignal.timeout(2000) })
+        .then(async response => { await response.body?.cancel(); return response.ok; }, () => false);
+      if (answers) return { url };
+      if (Date.now() >= deadline) throw new Error("pgAdmin started but did not answer in time. Open it again in a moment.");
+      await delay(500);
+    }
   }
 
   /** Operator requests enter through the owned container's loopback interface. */
@@ -437,7 +478,7 @@ export class LocalEnvironment {
     const { at: _at, ...files } = exported;
     const blocked = (message: string) => ({ state: "blocked" as const, observedAt: new Date().toISOString(), message });
     let readiness: Readiness = observationProblem ? blocked(observationProblem)
-      : this.project !== this.configuredProject ? blocked("App name changed while a development binding is captured. Stop local runtime before starting the newly configured project; the current project's containers and data are preserved.")
+      : this.project !== this.configuredProject ? blocked("App name changed while a development binding is captured. Stop local runtime before starting the newly configured project.")
       : !engaged ? { state: "stopped", observedAt: new Date().toISOString(), message: "Local services are stopped." }
       : setupProblem ? blocked(setupProblem)
       : settingsProblem ? blocked(settingsProblem)

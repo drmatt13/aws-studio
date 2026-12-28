@@ -28,5 +28,6 @@ export const deployApi = {
   cancel: (id: string) => call<JobView>(`/deploy/jobs/${encodeURIComponent(id)}/cancel`, {}),
   log: (id: string, after = 0) => call<{ lines: JobLogLine[]; job: JobView }>(`/deploy/jobs/${encodeURIComponent(id)}/log${query({ after: after ? String(after) : undefined })}`),
   serviceLogs: (service: string) => call<{ text: string }>(`/deploy/local/logs${query({ service })}`),
+  openPgAdmin: () => call<{ url: string }>("/deploy/local/pgadmin", {}),
   preferences: (patch: { profile?: string; deployment?: string }) => call<DeployPreferences>("/deploy/preferences", patch),
 };

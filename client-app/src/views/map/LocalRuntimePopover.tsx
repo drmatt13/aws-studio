@@ -3,11 +3,31 @@ import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { openActivity } from "../../activity";
+import { deployApi } from "../../deploy/api";
 import type { useLocalRuntime } from "../../deploy/local-runtime";
 import { Button, buttonClasses } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { wrapPopoverTab } from "../../ui/Popover";
 import { overlayRadiusClass, popoverTitleClasses } from "../../ui/Surface";
+
+/** pgAdmin starts when it is opened, not with the runtime. */
+function OpenPgAdmin({ onError }: { readonly onError: (message: string | undefined) => void }) {
+  const [starting, setStarting] = useState(false);
+  return <Button variant="link" className="text-map-ink" disabled={starting} onClick={async () => {
+    // Only the click itself may open a tab; its address follows once pgAdmin answers.
+    const tab = window.open("", "_blank");
+    if (tab) { tab.document.title = "pgAdmin"; tab.document.body.textContent = "Starting pgAdmin… This usually takes under a minute. The first start also downloads it."; }
+    setStarting(true); onError(undefined);
+    try {
+      const { url } = await deployApi.openPgAdmin();
+      if (tab) tab.location.replace(url);
+      else onError(`Your browser blocked the new tab. pgAdmin is running at ${url}`);
+    } catch (problem) {
+      tab?.close();
+      onError(problem instanceof Error ? problem.message : "pgAdmin could not be opened.");
+    } finally { setStarting(false); }
+  }}>{starting ? "Starting pgAdmin…" : "Open pgAdmin"}</Button>;
+}
 
 export function LocalRuntimePopover({ id, anchor, runtime, onClose, onStop, onRestart }: {
   readonly id: string; readonly anchor: RefObject<HTMLElement | null>;
@@ -41,6 +61,7 @@ export function LocalRuntimePopover({ id, anchor, runtime, onClose, onStop, onRe
     ?? "Refresh the runtime status, then turn on Local runtime to start development.";
   // One restart rebuilds images and reverifies storage; offer it instead of stop-then-start.
   const restartable = runtime.active && !conflict && !local?.recovery && (local?.readiness?.remedy === "restart" || Boolean(local?.restartNeeded.length));
+  const database = runtime.active && local?.services.some(service => service.name === "postgres" && service.state === "running");
   const activeContainers = local?.activeContainerCount ?? local?.services.filter(service => ["running", "restarting", "paused", "removing"].includes(service.state)).length ?? 0;
   return <div ref={panel} id={id} data-ui="local-runtime-help" popover="auto" role="dialog" aria-labelledby={titleId}
     onKeyDown={wrapPopoverTab}
@@ -59,7 +80,9 @@ export function LocalRuntimePopover({ id, anchor, runtime, onClose, onStop, onRe
       <dt>Containers</dt><dd className="m-0">{activeContainers ? `${activeContainers} active` : "Stopped"}</dd>
       <dt>Source watcher</dt><dd className="m-0">{local.watch.running ? "Running" : "Stopped"}</dd>
       <dt>Web client</dt><dd className="m-0">{local.client.running ? "Running" : "Stopped"}</dd>
+      {database ? <><dt>Local database</dt><dd className="m-0"><OpenPgAdmin onError={setError} /></dd></> : null}
     </dl> : null}
+    {database && !conflict ? <p className="mt-1 mb-0 text-caption leading-relaxed text-map-muted">Sign in to pgAdmin as admin@local.dev. Its password and the database’s are both “password”.</p> : null}
     <div className="mt-4 flex flex-wrap gap-2">
       {restartable ? <Button variant="primary" disabled={runtime.busy} onClick={onRestart}>Restart runtime</Button> : null}
       {runtime.active && !conflict ? <Button variant="quiet" disabled={runtime.busy} onClick={onStop}>Stop runtime</Button>
