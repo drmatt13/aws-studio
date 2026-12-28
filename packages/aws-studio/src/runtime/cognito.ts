@@ -79,11 +79,19 @@ const gatewayAuthConfigs = new Map<string, CognitoAuthConfig>();
  * The pool's issuer. AWS_REGION where the runtime sets it, as Lambda does;
  * otherwise the region a pool id begins with (`us-east-1_…`), which is the
  * pool's own — AgentCore Runtime does not document setting AWS_REGION.
+ *
+ * COGNITO_ISSUER, when set, is used as is (without a trailing slash): a
+ * Cognito-compatible identity service outside AWS, such as a local or
+ * self-hosted one, serves its own issuer and `/.well-known/jwks.json`. Unset,
+ * as on AWS, nothing changes.
  */
 export function cognitoIssuer(environment: {
   readonly AWS_REGION?: string;
   readonly USER_POOL_ID?: string;
+  readonly COGNITO_ISSUER?: string;
 }): string | undefined {
+  const override = environment.COGNITO_ISSUER?.trim();
+  if (override) return override.replace(/\/+$/, "");
   const { USER_POOL_ID } = environment;
   if (!USER_POOL_ID) return undefined;
   const region = environment.AWS_REGION || /^([a-z]{2}(?:-[a-z]+)+-\d+)_/.exec(USER_POOL_ID)?.[1];
