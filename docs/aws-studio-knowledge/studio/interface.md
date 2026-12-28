@@ -198,7 +198,8 @@ The Development map's **Local runtime** switch starts/stops the checkout's actua
 compute through the existing operations pipeline. An idle card appears only after the selected
 development deployment is verified complete in the selected account and region. An ownership
 conflict or stale recovery record alone never shows it. Confirmed deployment absence hides
-the card; actual active checkout work stays reachable if AWS evidence becomes unavailable.
+an idle card. While the runtime is on, starting or stopping, the card stays until it is off, even
+if its deployment was deleted or AWS evidence becomes unavailable.
 The card fades in as it appears and fades out before it is removed, including when the map
 leaves Development.
 It is disabled until the selected
@@ -222,7 +223,8 @@ Docker help appears only when that cannot finish alone (Docker missing, unreadab
 failed to start); it keeps the start pending and continues by itself once Docker answers.
 The runtime popover explains blockers or links to Deploy, shows separate container,
 source-watcher and web-client status, and provides an explicit stop for this checkout's
-active runtime. A confirmed foreign-checkout ownership conflict disables lifecycle actions.
+active runtime. While the local database runs, **Open pgAdmin** opens a tab on that click, starts pgAdmin and
+takes the tab there once it answers; a failed start closes the tab and explains itself in the popover. A confirmed foreign-checkout ownership conflict disables lifecycle actions.
 Startup validates the dev destination and compatibility and exports current outputs;
 Activity records its steps and logs. Starting or stopping preserves the tray's current
 mode and open state; **View activity** in runtime details explicitly reveals the job.
@@ -232,7 +234,9 @@ runtime settings remain checked against the exported destination; missing or loa
 observations do not imply an ownership conflict. The switch reads the checkout host's single
 verdict, so every tab and a freshly loaded page agree: **Stopped**, **Starting…** (including
 reconnecting existing compute), **Running** and **Stopping…**. Live compute that is unhealthy
-or cannot be reconnected reads **Needs attention** and stays on so it can be turned off; a
+or cannot be reconnected reads **Needs attention** and stays on so it can be turned off. A working
+runtime that started from older settings or database inputs reads **Restart to apply changes** and
+offers **Restart** on the card, without a confirmation. A
 confirmed **Ownership conflict** is a refusal rather than a state. After a Docker restart only
 the database containers Docker revives remain, which is not a session: the switch reads Stopped.
 The existing checkout operations host owns watcher, client and log processes across Studio
@@ -241,7 +245,8 @@ checks, without exports, rebuilds or database writes; compute that is merely war
 observed rather than reconnected. **Check again** retries failed recovery
 without AWS reads. Failed local reads clear the healthy indication. The switch remains on for active or starting/stopping
 work, including partial failures, until shutdown is confirmed. Source changes do not erase
-the checkout's actual runtime evidence. Stopping preserves local containers and data.
+the checkout's actual runtime evidence. Stopping keeps the containers and clears the in-memory local
+database; Activity says so, reading the storage setting from Compose. Never promise that data is kept there.
 Development deploy/destroy/export and cloud-writing preparation actions require shutdown;
 their compact inline notice offers **Stop local runtime** without dismissing an open review.
 Source edits, normal template synthesis and read-only reviews remain available. Every

@@ -612,6 +612,7 @@ function targetModel(config: FrameworkConfig, target: NormalizedTarget, options:
     kind: target.kind,
     id: target.id,
     role: target.role,
+    ...(target.trigger ? { trigger: target.trigger } : {}),
     ...(target.section ? { section: target.section } : {}),
     title: title(target),
     ...(target.directory ? { directory: target.directory } : {}),

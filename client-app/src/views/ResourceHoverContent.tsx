@@ -79,7 +79,7 @@ export function ResourceHoverContent({ resource, onInspect }: {
 /** At most this many messages per issue; the inspector lists every one. */
 const ISSUE_DETAIL_LIMIT = 3;
 
-/** Problems read first, in one treatment on every card: the issue's title, then what fixes it. */
+/** Problems read first, in one treatment on every card: what is wrong in the issue's colour, then what to do in yellow. */
 export function HoverIssues({ issues }: { readonly issues?: readonly EntityIssue[] }) {
   if (!issues?.length) return null;
   return (
@@ -91,8 +91,9 @@ export function HoverIssues({ issues }: { readonly issues?: readonly EntityIssue
             key={issue.title}
             data-ui="landscape-hover-issue"
             data-issue={issue.severity}
-            className={cx("grid min-w-0 gap-0.5 text-caption", hoverToneClasses[issue.severity])}
+            className="grid min-w-0 gap-2 text-caption"
           >
+            <div className={cx("grid min-w-0 gap-0.5", hoverToneClasses[issue.severity])}>
             <strong className="flex items-center gap-1 font-semibold">
               <IssueGlyph issue={issue} size={12} />
               {issue.title}
@@ -103,6 +104,12 @@ export function HoverIssues({ issues }: { readonly issues?: readonly EntityIssue
               </p>
             ))}
             {more > 0 ? <p className="m-0">{more} more in the inspector.</p> : null}
+            </div>
+            {issue.remedy ? (
+              <p data-slot="issue-remedy" className={cx("m-0 wrap-anywhere", hoverToneClasses.warning)}>
+                {issue.remedy}
+              </p>
+            ) : null}
           </div>
         );
       })}
@@ -121,8 +128,8 @@ export function HoverDetails({ details }: { readonly details?: readonly HoverEnt
           data-ui="landscape-hover-detail"
           className={cx(
             "m-0 flex items-baseline gap-2 text-caption",
-            detail.tone === "error"
-              ? hoverToneClasses.error
+            detail.tone
+              ? hoverToneClasses[detail.tone]
               : detail.kind === "permission"
                 ? "border-l-2 border-map-rule pl-2 text-map-muted"
                 : "text-map-muted",

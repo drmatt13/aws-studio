@@ -1,5 +1,5 @@
 import type { JobView, LocalRunView } from "../../shared/deploy";
-import { LOCAL_START_STEPS, LOCAL_STOP_STEPS } from "../../shared/operations";
+import { LOCAL_DATABASE_PREPARATION_STEP, LOCAL_START_STEPS, LOCAL_STOP_STEPS } from "../../shared/operations";
 import { deploymentPresence } from "./presence";
 
 /** The host's verdict: anything but off is engaged. Unknown (no verdict) is never engaged by itself. */
@@ -8,14 +8,13 @@ export function localRuntimeActive(local: LocalRunView | undefined): boolean {
 }
 
 /** An idle runtime belongs on the map only after its development deployment exists.
- * Active checkout work stays reachable for Stop when AWS cannot be observed.
+ * Active checkout work stays reachable for Stop until it is off, whether its deployment
+ * was deleted or AWS cannot be observed.
  * A foreign project's ownership conflict never establishes a local session.
  */
 export function runtimeVisible(input: Parameters<typeof deploymentPresence>[0] & { readonly engaged: boolean }): boolean {
-  const presence = deploymentPresence(input);
-  if (presence.state === "absent") return false;
   return input.engaged || input.scope.mode === "dev" && input.availability === "available"
-    && !input.retained && presence.state === "deployed"
+    && !input.retained && deploymentPresence(input).state === "deployed"
     && Boolean(input.status?.detail?.stacks.every(stack => ["CREATE_COMPLETE", "UPDATE_COMPLETE", "IMPORT_COMPLETE"].includes(stack.status)));
 }
 
@@ -31,7 +30,7 @@ const STEP_CAPTIONS: Readonly<Record<string, string>> = {
   [LOCAL_START_STEPS.verify]: "Checking AWS…",
   [LOCAL_START_STEPS.environment]: "Generating client environment…",
   [LOCAL_START_STEPS.sources]: "Generating code…",
-  [LOCAL_START_STEPS.database]: "Preparing database…",
+  [LOCAL_DATABASE_PREPARATION_STEP]: "Preparing database…",
   [LOCAL_START_STEPS.containers]: "Starting containers…",
   [LOCAL_START_STEPS.client]: "Starting web client…",
   [LOCAL_STOP_STEPS.client]: "Stopping web client…",
@@ -41,6 +40,11 @@ const STEP_CAPTIONS: Readonly<Record<string, string>> = {
 export function runtimeStepCaption(job: JobView | undefined): string | undefined {
   const step = job?.status === "running" ? job.steps?.find(entry => entry.status === "running") : undefined;
   return step ? STEP_CAPTIONS[step.label] ?? (step.label.startsWith("Export ") ? "Exporting outputs…" : undefined) : undefined;
+}
+
+/** How often the card reads the runtime again: closely while it changes, seldom once it has settled. */
+export function runtimePollInterval(local: LocalRunView | undefined, job: Pick<JobView, "status"> | undefined): number {
+  return job?.status === "running" || local?.lifecycle === "starting" || local?.lifecycle === "stopping" ? 1000 : 5000;
 }
 
 /**
@@ -69,15 +73,17 @@ export function runtimePresentation(input: { readonly local?: LocalRunView; read
   const stopping = pending === "local-stop" || draining || !input.problem && lifecycle === "stopping";
   const starting = !stopping && (Boolean(pending) || settling || !input.problem && lifecycle === "starting");
   const ready = lifecycle === "running" && !pending && !draining && !input.problem && !local?.ownershipConflict;
+  // Healthy, but started before the latest source or settings: calm, with one restart to apply them.
+  const outdated = lifecycle === "outdated" && !pending && !settling && !draining && !input.problem && !local?.ownershipConflict;
   const caption = input.submitting ? undefined : runtimeStepCaption(job);
   const label = stopping ? caption ?? "Stopping…"
     : local?.ownershipConflict ? "Ownership conflict" : input.problem ? "Status unavailable" : !local ? "Checking…"
     : starting ? caption ?? "Starting…" : !lifecycle ? "Checking…"
-    : lifecycle === "running" ? "Running" : lifecycle === "attention" ? "Needs attention" : "Stopped";
+    : lifecycle === "running" ? "Running" : lifecycle === "outdated" ? "Restart to apply changes" : lifecycle === "attention" ? "Needs attention" : "Stopped";
   const phase: "starting" | "stopping" | undefined = stopping ? "stopping" : starting ? "starting" : undefined;
   // The switch describes whether runtime work is engaged. Health is a separate
   // label, so a runtime that needs attention remains on and can be explicitly stopped.
-  return { active, ready, busy, label, phase, on: active || busy || phase !== undefined };
+  return { active, ready, outdated, busy, label, phase, on: active || busy || phase !== undefined };
 }
 
 /** Starting is available only after positive AWS and host evidence, never from a saved export alone. */

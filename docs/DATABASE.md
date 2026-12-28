@@ -207,8 +207,9 @@ so its host tooling uses the committed dependencies.
 After a contract, migration or dependency change, stop and start local runtime so its
 images contain the new contract and its storage check runs again. Studio invalidates an
 earlier readiness result when those inputs change or PostgreSQL restarts/recreates, even
-if application containers are still healthy. **Needs attention → Details** explains the
-restart; it never silently applies a pending migration.
+if application containers are still healthy. After an input changed, the Local runtime card shows
+**Restart to apply changes** with a **Restart** button, and **Details** names the files; after PostgreSQL
+itself restarted it shows **Needs attention**. Neither silently applies a pending migration.
 
 | Local development state | What happens and how to continue |
 | --- | --- |

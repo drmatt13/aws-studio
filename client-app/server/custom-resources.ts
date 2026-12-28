@@ -2,6 +2,7 @@ import { CUSTOM_RESOURCE_OPERATIONS, type CustomResourceOperation } from "aws-st
 import { EditError } from "aws-studio/source/io";
 import { localCustomResourceTargets, type CustomResourceRunResult } from "../shared/custom-resources";
 import type { LocalRunView } from "../shared/deploy";
+import { localWorkRefusal } from "../shared/local-lifecycle";
 import type { Snapshot } from "../shared/model";
 
 interface CustomResourceRunContext {
@@ -14,7 +15,7 @@ interface CustomResourceRunContext {
 export async function runLocalCustomResources(value: unknown, context: CustomResourceRunContext): Promise<CustomResourceRunResult> {
   const request = value as { mode?: unknown; operation?: unknown; revision?: unknown; targets?: unknown } | undefined;
   if (!request || Object.keys(request).some(key => !["mode", "operation", "revision", "targets"].includes(key)) || request.mode !== "dev" ||
-      !CUSTOM_RESOURCE_OPERATIONS.includes(request.operation as CustomResourceOperation) || typeof request.revision !== "string") {
+      (request.operation !== "invoke" && !CUSTOM_RESOURCE_OPERATIONS.includes(request.operation as CustomResourceOperation)) || typeof request.revision !== "string") {
     throw new EditError(400, "Choose Create, Modify, or Delete in Development declaration mode.");
   }
   const snapshot = context.snapshot();
@@ -22,18 +23,21 @@ export async function runLocalCustomResources(value: unknown, context: CustomRes
   if (!snapshot || !model || model.status !== "ok" || model.stale || snapshot.revision !== request.revision) {
     throw new EditError(409, "Refresh the Development map before testing Custom Resources.");
   }
-  const expectedTargets = localCustomResourceTargets(model);
+  const once = request.operation === "invoke";
+  const expectedTargets = localCustomResourceTargets(model, once ? "manual" : "lifecycle");
+  if (once && (!Array.isArray(request.targets) || request.targets.length !== 1 || !expectedTargets.includes(request.targets[0]))) {
+    throw new EditError(409, "Choose one function to run. It needs to be enabled locally and set to Run once.");
+  }
   if (!expectedTargets.length) throw new EditError(409, "No locally enabled Custom Resources are declared.");
   const targets = request.targets === undefined ? expectedTargets : request.targets;
   if (!Array.isArray(targets) || (targets.length !== 1 && targets.length !== expectedTargets.length) ||
       new Set(targets).size !== targets.length || targets.some(target => !expectedTargets.includes(target))) {
     throw new EditError(409, "Choose one locally enabled Custom Resource or include every locally enabled Custom Resource once.");
   }
-  const useDefaultOrder = targets.length === expectedTargets.length && targets.every((target, index) => target === expectedTargets[index]);
+  const useDefaultOrder = !once && targets.length === expectedTargets.length && targets.every((target, index) => target === expectedTargets[index]);
   const local = await context.localStatus();
-  if (local.lifecycle !== "running" || local.operation || local.observationProblem || local.ownershipConflict) {
-    throw new EditError(409, "Run the local stack before testing Custom Resources.");
-  }
+  const refusal = localWorkRefusal(local, "testing Custom Resources");
+  if (refusal) throw new EditError(409, refusal);
   const origin = await context.runnerOrigin(local);
   const current = context.snapshot();
   if (!current || current.revision !== snapshot.revision || current.models.dev.status !== "ok" || current.models.dev.stale) {

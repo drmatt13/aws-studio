@@ -1,5 +1,6 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { OperationsClient } from "../operations/client";
 import { reconcileFinishedTeardown } from "../operations/teardown-recovery";
@@ -11,7 +12,7 @@ import { isAwsProfileName } from "../../shared/aws-connections";
 import { repositoryTargets } from "aws-studio/deploy/node";
 import type { DeployOverview, DriftView, JobView, LocalRunView, ManagedProcessView, OperationRequest, PrerequisiteView } from "../../shared/deploy";
 import { JobManager } from "./jobs";
-import { LocalEnvironment } from "./local";
+import { LocalEnvironment, TRANSIENT_GRACE_MS } from "./local";
 import { AwsObserver, type Observation } from "./observe";
 import { PlanStore, TeardownStore } from "./plans";
 import { Preferences } from "./preferences";
@@ -19,6 +20,7 @@ import { probeDockerStatus, probePrerequisites } from "./prereqs";
 import { DockerStatus } from "../machine/docker";
 import { withDockerStatus } from "../../shared/machine";
 import { runCommand, Tools, type Runner } from "./process";
+import { fastDockerReads } from "./docker-reads";
 import { assertDevelopmentRuntimeStopped, assertRepositoryStage, buildOperation, changesDevelopmentResources, exportDirectory, managedSpec, OperationError, verifyProfileDestination, type ManagedCommands, type OperationContext, type RepositoryTarget } from "./registry";
 import type { AwsConnectionsService } from "../aws-connections/service";
 import { StackInspector } from "./stack-inspection";
@@ -41,6 +43,10 @@ const SESSION_END_GRACE_MS = 3000;
  * 60s readiness timeout of a start or reconnect, and is not a wait the user can act on.
  */
 const WARMUP_LIMIT_MS = 120_000;
+/** How long Docker gets before an unanswered check is asked again, once. */
+const OBSERVATION_RETRY_MS = 250;
+/** A read that operations keep overtaking is answered anyway; the next poll follows within seconds. */
+const LOCAL_READ_ATTEMPTS = 3;
 
 export interface DeployServiceOptions {
   /** The checkout owner reconciles existing containers and missing support processes. */
@@ -96,7 +102,10 @@ export class DeployService {
   private sessionEndedAt?: number;
   private warmingSince?: number;
   private logsAttempt?: string;
-  private localRead?: Promise<LocalRunView>;
+  private transientSince?: number;
+  /** Advances when a runtime operation ends. A read begun earlier may describe containers from before it. */
+  private localGeneration = 0;
+  private localRead?: { readonly generation: number; readonly promise: Promise<LocalRunView> };
   private lastLocal?: LocalRunView;
 
   constructor(readonly root: string, private readonly broadcast: (event: string, data: unknown) => void, options: DeployServiceOptions = {}) {
@@ -104,7 +113,7 @@ export class DeployService {
     this.observeExistingContainers = options.observeExistingContainers === true;
     this.runtimeBlocked = options.runtimeBlocked ?? (() => false);
     this.env = options.env ?? process.env;
-    this.run = options.run ?? runCommand;
+    this.run = options.run ?? fastDockerReads(runCommand);
     this.tools = new Tools(root, this.env);
     this.dockerStatus = new DockerStatus(() => probeDockerStatus(this.tools, this.run, this.env), status => this.broadcast("machine-docker", status));
     // FRAMEWORK_STUDIO_STATE_DIRECTORY keeps a test run's jobs and plans apart from yours.
@@ -115,6 +124,7 @@ export class DeployService {
         const profile = (data as JobView).params.profile;
         this.observer.invalidate(typeof profile === "string" ? profile : undefined);
         this.stackInspector?.invalidate();
+        if (!isLocalProcessKind((data as JobView).kind)) this.localGeneration++;
       }
       broadcast(event, data);
       if (event === "deploy-job") broadcast("operation-job", data);
@@ -322,14 +332,32 @@ export class DeployService {
         throw error;
       }
     }
-    if (this.localRead) return this.localRead;
-    this.localRead = this.readLocalStatus(force).finally(() => { this.localRead = undefined; });
-    return this.localRead;
+    for (let attempt = 1; ; attempt++) {
+      const generation = this.localGeneration;
+      const view = await this.sharedLocalRead(force, generation);
+      if (generation === this.localGeneration || attempt === LOCAL_READ_ATTEMPTS) return view;
+    }
+  }
+
+  /** Simultaneous observers share one read, but never one that began before the last operation ended. */
+  private sharedLocalRead(force: boolean, generation: number): Promise<LocalRunView> {
+    if (this.localRead && this.localRead.generation === generation) return this.localRead.promise;
+    const read = { generation, promise: this.readLocalStatus(force).finally(() => { if (this.localRead === read) this.localRead = undefined; }) };
+    this.localRead = read;
+    return read.promise;
+  }
+
+  /** One unanswered Docker check is asked again before it is reported; positive evidence never is. */
+  private async observeLocal(force: boolean): Promise<LocalRunView> {
+    const observe = async (fresh: boolean) => this.local.view((await this.dockerStatus.read(fresh)).docker, { watch: this.managed("local-watch"), client: this.managed("local-client") });
+    const view = await observe(force);
+    if (!view.observationProblem || view.ownershipConflict) return view;
+    await delay(OBSERVATION_RETRY_MS);
+    return observe(true);
   }
 
   private async readLocalStatus(force: boolean): Promise<LocalRunView> {
-    const machine = await this.dockerStatus.read(force);
-    const local = await this.local.view(machine.docker, { watch: this.managed("local-watch"), client: this.managed("local-client") });
+    const local = await this.observeLocal(force);
     if (this.observeExistingContainers) await this.reconcileRuntime(local, force);
     const holder = this.jobs?.holder("local");
     const operation = runtimeOperationKind(holder);
@@ -340,6 +368,11 @@ export class DeployService {
     const view = { ...local, ...(recovery ? { recovery } : {}) };
     // One verdict, from the host that owns the processes and operations, for every tab and page load.
     let lifecycle = deriveRuntimeLifecycle(view, operation);
+    // A container that a source change restarts is gone for a moment; only one that stays gone needs attention.
+    if (lifecycle === "attention" && view.readiness?.transient && !recovery) {
+      this.transientSince ??= Date.now();
+      if (Date.now() - this.transientSince < TRANSIENT_GRACE_MS) lifecycle = "starting";
+    } else this.transientSince = undefined;
     // Only an operation bounds a start. Warming observed without one gets a ceiling instead of an eternal "Starting…".
     if (lifecycle === "starting" && !operation) {
       this.warmingSince ??= Date.now();
@@ -680,7 +713,7 @@ export class DeployService {
     this.disposed = true;
     if (this.operationPoll) clearInterval(this.operationPoll);
     this.operationsClient?.close();
-    await this.localRead?.catch(() => {});
+    await this.localRead?.promise.catch(() => {});
     this.observer.dispose();
     await this.jobs.dispose();
   }

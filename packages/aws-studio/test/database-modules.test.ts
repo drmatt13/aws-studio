@@ -31,7 +31,6 @@ test("the database access and migration modules are framework exports", () => {
 
 test("each image provides a workspace release or the app's vendored archive before npm installs its package bin", () => {
   const dockerfiles = [
-    [platformSourceRoot, "packages/aws-studio/dev/Dockerfile"],
     [testProjectRoot, "compute/tasks/db-migrate/Dockerfile"],
     [testProjectRoot, "compute/tasks/invocation-test-task/Dockerfile"],
   ] as const;
@@ -57,4 +56,20 @@ test("each image provides a workspace release or the app's vendored archive befo
       assert.ok(final.indexOf("npm --workspace @repo/database run generate") > install);
     }
   }
+});
+
+// development-image.test.ts runs the stage that prepares these two directories.
+test("the development image installs dependencies before anything that changes with the framework's contents", () => {
+  const source = readFileSync(path.join(platformSourceRoot, "packages/aws-studio/dev/Dockerfile"), "utf8").replaceAll("\r\n", "\n");
+  const steps = source.split(/^FROM /m).at(-1)!.split("\n").filter(line => /^(?:COPY|RUN|ADD) /.test(line));
+  const position = (step: string) => {
+    const found = steps.findIndex(line => line.includes(step));
+    assert.ok(found >= 0, step);
+    return found;
+  };
+  const install = position("npm ci "), framework = position("COPY --from=release-inputs /framework/ ./");
+  assert.ok(position("COPY --from=release-inputs /install/ ./") < install);
+  assert.ok(position("COPY --parents .nvmrc ./**/package.json ./") < position("/install/"), "the prepared root manifest wins");
+  assert.ok(install < framework && framework < position("npm --workspace @repo/database run generate"));
+  assert.doesNotMatch(steps.slice(0, install + 1).join("\n"), /package-lock\.json|vendor/);
 });

@@ -9,7 +9,7 @@ import assert from "./support/assert";
 import { CDK_ENVIRONMENT_ID, type InputRequirement } from "../shared/deployment-inputs";
 import type { ModeModel, ModelEdge, ModelResource, ModelTarget, Snapshot } from "../shared/model";
 import { SnapshotBuilder } from "../server/snapshot";
-import { aggregateConnections } from "../src/connections";
+import { aggregateConnections, connectionMark } from "../src/connections";
 import { connectionIssues, presentConnectionHover } from "../src/connection-presentation";
 import { catalogAvailability } from "../src/deployment";
 import { ICONS } from "../src/icons";
@@ -17,7 +17,7 @@ import { requirementIssue, resourceIssues, targetIssues, type EntityIssue } from
 import { indexModel } from "../src/lookup";
 import { buildScene, cornerBadges, type Scene } from "../src/scene/build";
 import { connectionVisible } from "../src/scene/connections";
-import { hexRgb, ICON_TINT, ISSUE_COLOR, ISSUE_COLOR_LIGHT, MAP_LOOK } from "../src/scene/look";
+import { hexRgb, ICON_TINT, ISSUE_COLOR, ISSUE_COLOR_LIGHT, MAP_LOOK, UNSET_COLOR } from "../src/scene/look";
 import { buildIconShape } from "../src/scene/shapes";
 
 /**
@@ -125,7 +125,8 @@ const file = (exists: boolean, problem?: string): ModelResource => ({
 test("a missing environment file shows one red cross and keeps its ownership for the card and inspector", () => {
   const issues = resourceIssues(file(false));
   assert.deepEqual(issues.map(issue => [issue.severity, issue.title, issue.badge]), [["error", ".env.dev is missing", "error"]]);
-  assert.equal(issues[0]!.details[0]!, "Development synthesis reads cdk-app/.env.dev. Create it from cdk-app/.env.dev.template in CDK environment.");
+  assert.equal(issues[0]!.details[0]!, "Development synthesis reads cdk-app/.env.dev.");
+  assert.equal(issues[0]!.remedy, "Create it from cdk-app/.env.dev.template in CDK environment.");
   assert.deepEqual(cornerBadges({ roleIcon: "managed", frameworkManaged: true, issues }), { right: "error" });
   assert.deepEqual(cornerBadges({ roleIcon: "managed", frameworkManaged: true }), { right: "managed" }, "a healthy file keeps its lock");
   assert.deepEqual(resourceIssues(file(true, "EACCES: cdk-app/.env.dev")).map(issue => [issue.title, ...issue.details]), [[".env.dev could not be read", "EACCES: cdk-app/.env.dev"]]);
@@ -164,7 +165,8 @@ test("undeclared assignments in either file mark the CDK environment as an error
   const expected = resourceIssues(prod);
   assert.equal(expected[0]!.severity, "error");
   assert.equal(expected[0]!.title, "UNKNOWN_BLANK is undeclared");
-  assert.deepEqual(expected[0]!.details, ["Used in .env.prod. Create an input parameter or secret, or remove this variable in CDK environment."]);
+  assert.deepEqual(expected[0]!.details, ["Used in .env.prod."]);
+  assert.equal(expected[0]!.remedy, "Create an input parameter or secret, or remove this variable in CDK environment.");
   assert.deepEqual(resourceIssues(environment, [dev, prod]), expected, "an undeclared production line is visible from Development");
   assert.deepEqual(resourceIssues(environment, [{ ...dev, absent: true }, { ...prod, absent: false }]), expected);
   assert.deepEqual(cornerBadges({ roleIcon: "managed", frameworkManaged: true, issues: expected }), { right: "error" });
@@ -184,17 +186,17 @@ test("a group with a missing required value is an error, in names and files only
   const group: ModelResource = { id: "resource:client", path: ["client"], kind: "group", absent: false };
   const entries = [entry("apiPort", "input", "missing"), entry("wsPort", "input", "missing"), entry("token", "secret", "configured"), entry("prodOnly", "input", "missing", true)];
   const [issue] = resourceIssues(group, [group, ...entries]);
-  assert.deepEqual([issue!.severity, issue!.title, issue!.badge, ...issue!.details], ["error", "Required values missing", "error",
-    "2 inputs have no value: cdk-app/.env.dev leaves them unset and no default stands in.", "Set them in cdk-app/.env.dev, or give them defaults."], "an entry absent from this graph is not counted; the file and a default are both named as remedies");
+  assert.deepEqual([issue!.severity, issue!.title, issue!.badge, ...issue!.details, issue!.remedy], ["error", "Required values missing", "error",
+    "2 inputs have no value for Development.", "Set them in the CDK environment file (cdk-app/.env.dev) or on each input parameter. A default on the parameter also works."], "an entry absent from this graph is not counted; every place that can fix it is named");
   assert.ok(!JSON.stringify(issue).includes(SECRET), "private reasons never reach previews");
   assert.deepEqual(cornerBadges({ issues: [issue!] }), { right: "error" });
   assert.deepEqual(resourceIssues(group), [], "without the catalog a group has nothing to read");
   const [own] = resourceIssues(entries[0]!);
-  assert.deepEqual(own!.details, ["APIPORT has no value for Development: cdk-app/.env.dev leaves it unset and no default stands in.", "Set it in cdk-app/.env.dev, or give the parameter a default."]);
+  assert.deepEqual([...own!.details, own!.remedy], ["APIPORT has no value for Development.", "Set it in the CDK environment file (cdk-app/.env.dev) or on this input parameter. A default on the parameter also works."]);
   const secret = entry("apiKey", "secret", "missing");
-  assert.deepEqual(resourceIssues(secret)[0]!.details, ["APIKEY has no value for Development: cdk-app/.env.dev leaves it unset.", "Set it in cdk-app/.env.dev; a secret never takes a source default."], "a secret is never offered a default");
+  assert.deepEqual([...resourceIssues(secret)[0]!.details, resourceIssues(secret)[0]!.remedy], ["APIKEY has no value for Development.", "Set it in the CDK environment file (cdk-app/.env.dev) or on this secret."], "a secret is never offered a default");
   const mixed = resourceIssues(group, [group, entries[0]!, secret])[0]!;
-  assert.deepEqual(mixed.details, ["1 input and 1 secret have no value: cdk-app/.env.dev leaves them unset and no default stands in.", "Set them in cdk-app/.env.dev, or give the inputs defaults."]);
+  assert.deepEqual([...mixed.details, mixed.remedy], ["1 input and 1 secret have no value for Development.", "Set them in the CDK environment file (cdk-app/.env.dev) or on each input parameter or secret. A default on an input parameter also works."]);
   assert.deepEqual(resourceIssues(entries[2]!), []);
   assert.deepEqual(resourceIssues(entries[3]!), [], "absent in this graph, so nothing is missing here");
 });
@@ -205,8 +207,8 @@ test("warnings and workload errors take the right corner and move a role badge l
   assert.deepEqual([unattached!.severity, unattached!.title, unattached!.badge], ["warning", "Not created in application.ts", "unattached"]);
   assert.deepEqual(unattached!.details, [
     "Detached exports environment values, but cdk-app/lib/application.ts never creates it, so it is not synthesized or deployed.",
-    "Construct it from that file or one it imports.",
   ], "an export identifies the stack without claiming ownership or inventing a catalog entry");
+  assert.equal(unattached!.remedy, "Construct it from that file or one it imports.");
   assert.deepEqual(cornerBadges({ roleIcon: "managed", frameworkManaged: true, issues: [unattached!] }), { right: "unattached" });
   const target = { ref: "lambda:events", implementation: { ready: false, problems: ["Configured handler index.ts is missing."] } } as unknown as ModelTarget;
   const issues = targetIssues(target, [
@@ -243,14 +245,79 @@ test("a connection's inspector notice uses the hover card's own sentence", () =>
   assert.equal(issue!.title, "Required values missing");
   assert.equal(issue!.details[0], hoverError?.text);
   assert.equal(issue!.details[0], "Every environment value is missing its required value.");
-  assert.equal(issue!.details[1], "Set non-blank values in cdk-app/.env.dev, or define defaults on the parameters.");
+  assert.equal(issue!.remedy, "Set them in the CDK environment file (cdk-app/.env.dev) or on each input parameter. A default on the parameter also works.");
+  assert.deepEqual(all.hover.details.at(-1), { text: "Set them in the CDK environment file or on each input parameter.", kind: "detail", tone: "warning" }, "the card offers the same places");
   const some = bundle(["missing", "configured", "missing"]);
   assert.deepEqual(connectionIssues(some.connection, "dev", some.index)[0]!.details[0], "VALUE0 and VALUE2 are missing their required values.");
   assert.deepEqual(connectionIssues(bundle(["configured", "default"]).connection, "dev", bundle(["configured", "default"]).index), []);
   const single = bundle(["missing"]);
-  assert.deepEqual(connectionIssues(single.connection, "dev", single.index), [requirementIssue(requirement("value0", "missing"))]);
+  assert.deepEqual(connectionIssues(single.connection, "dev", single.index), [requirementIssue(requirement("value0", "missing"), single.index.resources.get("resource:settings.value0"))]);
   assert.equal(requirementIssue(requirement("value0", "default")), undefined);
   assert.equal(requirementIssue({ ...requirement("value0", "missing"), required: false }), undefined);
+});
+
+test("a client mapping's notice takes its remedy from the input it leaves", () => {
+  const notice = (frameworkInput?: "local") => {
+    const names = ["first", "second"];
+    const resources: ModelResource[] = [{ id: "resource:settings", path: ["settings"], kind: "group", absent: false },
+      ...names.map(name => ({ id: `resource:settings.${name}`, parent: "resource:settings", path: ["settings", name], kind: "input" as const, absent: false, ...(frameworkInput ? { frameworkInput } : {}) })),
+      { id: "client-envfile", path: ["Client environment"], kind: "envFile", absent: false }];
+    const edges: ModelEdge[] = names.map(name => ({ id: `maps:${name}`, relation: "maps", from: `resource:settings.${name}`, to: "client-envfile", label: `VITE_${name.toUpperCase()}`, provenance: "derived", inputRequirement: requirement(name, "missing") }));
+    const model: ModeModel = { mode: "dev", status: "ok", targets: [], routes: [], resources, edges, workflows: [], fields: {}, diagnostics: [], evaluatedInMs: 0 };
+    return connectionIssues(aggregateConnections(model)[0]!, "dev", indexModel(model))[0]!;
+  };
+  assert.deepEqual([...notice().details, notice().remedy], ["Every client variable is missing its required value.", "Set them in the CDK environment file (cdk-app/.env.dev) or on each input parameter. A default on the parameter also works."]);
+  assert.equal(notice("local").remedy, "Set them in the CDK environment file (cdk-app/.env.dev) or on each input parameter.", "a framework input takes no default");
+});
+
+/** The CDK environment file supplying `inputs`, none of which has a value. */
+function supply(inputs: readonly Partial<ModelResource>[], relation: "supplies" | "env" = "supplies") {
+  const resources: ModelResource[] = [{ id: "resource:settings", path: ["settings"], kind: "group", absent: false },
+    ...inputs.map((input, at) => ({ id: `resource:settings.value${at}`, parent: "resource:settings", path: ["settings", `value${at}`], kind: "input" as const, absent: false, ...input })),
+    { id: "envfile:dev", path: ["cdk-app/.env.dev"], kind: "envFile", absent: false }];
+  const edges: ModelEdge[] = inputs.map((_, at) => ({ id: `supply:${at}`, relation, from: "envfile:dev", to: `resource:settings.value${at}`, label: `VALUE${at}`, provenance: "source", inputRequirement: requirement(`value${at}`, "missing") }));
+  const model: ModeModel = { mode: "dev", status: "ok", targets: [], routes: [], resources, edges, workflows: [], fields: {}, diagnostics: [], evaluatedInMs: 0 };
+  const connection = aggregateConnections(model)[0]!, index = indexModel(model);
+  return { connection, issues: connectionIssues(connection, "dev", index), hover: presentConnectionHover(connection, { dev: index, prod: indexModel({ ...model, mode: "prod", edges: [] }) }) };
+}
+
+test("a value the CDK environment does not supply is an error whose fix names both places that can set it", () => {
+  const input = supply([{}]);
+  assert.deepEqual(input.issues, [{ severity: "error", title: "Required value missing", badge: "error",
+    details: ["VALUE0 has no value for Development.", "Read by consumer at startup."],
+    remedy: "Set it in the CDK environment file (cdk-app/.env.dev) or on the settings.value0 input parameter. A default on the parameter also works." }]);
+  assert.deepEqual(input.hover.details, [
+    { text: "Required value missing.", kind: "detail", tone: "error" },
+    { text: "Set it in the CDK environment file or on the input parameter.", kind: "detail", tone: "warning" },
+  ], "red says what is wrong and yellow says what to do");
+  const secret = supply([{ kind: "secret" }]);
+  assert.equal(secret.issues[0]!.remedy, "Set it in the CDK environment file (cdk-app/.env.dev) or on the settings.value0 secret.", "a secret takes no default");
+  assert.equal(secret.hover.details[1]!.text, "Set it in the CDK environment file or on the secret.");
+  assert.equal(supply([{ frameworkInput: "local", fromEnv: "VALUE0" }]).issues[0]!.remedy, "Set it in the CDK environment file (cdk-app/.env.dev) or on the VALUE0 input parameter.", "the framework reads this one without a default");
+  const group = supply([{}, { kind: "secret" }]);
+  assert.deepEqual(group.issues.map(issue => [...issue.details, issue.remedy]), [["Every input is missing its required value.",
+    "Set them in the CDK environment file (cdk-app/.env.dev) or on each input parameter or secret. A default on an input parameter also works."]]);
+  assert.deepEqual(group.hover.details.map(detail => [detail.text, detail.tone]), [
+    ["Every input is missing its required value.", "error"], ["Set them in the CDK environment file or on each input parameter or secret.", "warning"]]);
+});
+
+test("the file's own wire is a quiet pointer while whatever needs the value is marked in red, in the same words", () => {
+  const source = supply([{}]), reader = supply([{}], "env");
+  assert.equal(connectionMark(source.connection), "unset");
+  assert.equal(connectionMark(reader.connection), "error");
+  assert.deepEqual(reader.issues, source.issues, "one missing value reads the same from either side");
+  assert.deepEqual(reader.hover.details, source.hover.details);
+});
+
+test("a workload's missing inputs name each problem once and end with one fix", () => {
+  const target = { ...caller, inputRequirements: [requirement("value0", "missing"), requirement("value1", "missing")] } as ModelTarget;
+  const [issue] = targetIssues(target);
+  assert.deepEqual([issue!.title, ...issue!.details], ["Required inputs missing",
+    "VALUE0 has no value for Development. Read by consumer at startup.", "VALUE1 has no value for Development. Read by consumer at startup."]);
+  assert.equal(issue!.remedy, "Set them in the CDK environment file (cdk-app/.env.dev) or under Input parameters and secrets.");
+  const reasons = ["Marked required in the resource declaration.", "Required by consumer. Billing fails without it.", "Required by consumer."];
+  const [wordy] = targetIssues({ ...caller, inputRequirements: [{ ...requirement("value0", "missing"), reasons }] } as ModelTarget);
+  assert.deepEqual(wordy!.details, ["VALUE0 has no value for Development. Required by consumer. Billing fails without it."], "a reason is said once, and only where it adds something");
 });
 
 test("the Errors filter keeps a missing-input wire visible whatever its category filter says", () => {
@@ -267,7 +334,13 @@ test("cards and inspectors show an issue's same words, and problems lead what th
   const text = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map(element => element.textContent);
   const card = documentOf(createElement(views.HoverContent, { title: "cdk-app/.env.dev", lines: [], issues, description: "Development CDK input file editor." })).body;
   const inspector = documentOf(createElement(views.IssueNotice, { issues })).body;
-  assert.deepEqual(text(card, "[data-ui~=\"landscape-hover-issue\"] > *"), text(inspector, "[data-issue] > *"));
+  assert.deepEqual(text(card, "[data-ui~=\"landscape-hover-issue\"] :is(strong, p)"), text(inspector, "[data-issue] :is(strong, p)"));
+  for (const surface of [card, inspector]) {
+    const remedy = surface.querySelector("[data-slot=\"issue-remedy\"]")!;
+    assert.equal(remedy.textContent, issues[0]!.remedy, "the fix is set apart from the problem");
+    assert.match(remedy.className, surface === card ? /map-warning/ : /text-refuse/, "yellow beside the red on a card; the inspector's notice stays one colour");
+    assert.equal([...surface.querySelectorAll("[data-issue] p")].at(-1), remedy, "it closes the message");
+  }
   assert.equal(inspector.querySelector("[data-issue=\"error\"]")?.getAttribute("role"), "alert");
   const chips = documentOf(createElement(views.IssueChips, { issues, placement: "inline" })).body;
   assert.deepEqual(text(chips, "[data-resource-status]"), [issues[0]!.title], "island lists use the same title as a chip");
@@ -287,8 +360,9 @@ test("issue colours are one palette across canvas, theme tokens and badge artwor
   assert.ok(theme.includes(`--map-error: light-dark(${ISSUE_COLOR_LIGHT.error}, ${ISSUE_COLOR.error});`));
   assert.ok(theme.includes(`--map-warning: light-dark(${ISSUE_COLOR_LIGHT.warning}, ${ISSUE_COLOR.warning});`));
   assert.ok(theme.includes("--color-map-error: var(--map-error);") && theme.includes("--color-map-warning: var(--map-warning);"));
-  assert.equal(MAP_LOOK.dark.wire.marker.stroke, ISSUE_COLOR.error);
-  assert.equal(MAP_LOOK.light.wire.marker.stroke, ISSUE_COLOR_LIGHT.error);
+  assert.deepEqual(MAP_LOOK.dark.wire.marker.stroke, { error: ISSUE_COLOR.error, unset: UNSET_COLOR.dark });
+  assert.deepEqual(MAP_LOOK.light.wire.marker.stroke, { error: ISSUE_COLOR_LIGHT.error, unset: UNSET_COLOR.light });
+  for (const color of Object.values(UNSET_COLOR)) assert.ok(Math.max(...hexRgb(color)) - Math.min(...hexRgb(color)) < 40, "an unset supply is a neutral gray");
   for (const theme of ["dark", "light"] as const) for (const severity of ["error", "warning"] as const) {
     assert.deepEqual(MAP_LOOK[theme].caption.issue[severity].rim, hexRgb((theme === "dark" ? ISSUE_COLOR : ISSUE_COLOR_LIGHT)[severity]), `${theme} ${severity} caption rims use the issue colour`);
   }

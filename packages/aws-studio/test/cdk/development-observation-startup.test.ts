@@ -1,7 +1,7 @@
 import { testProjectRoot } from "./support/test-project";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -198,6 +198,54 @@ test("startup spool survives a failed startup and sanitizes split output before 
   } finally {
     await f.dispose();
   }
+});
+
+/** Every value in the project's own settings counts as private, including its name and short flags. */
+async function captureStartup(root: string): Promise<string> {
+  const child = spawn(process.execPath, ["--import", "tsx", path.resolve(__dirname, "../../cli/dev-observation.ts"), "capture", root],
+    { cwd: testProjectRoot, stdio: ["pipe", "pipe", "inherit"] });
+  let output = "";
+  child.stdout.on("data", chunk => { output += String(chunk); });
+  child.stdin.end(JSON.stringify({ kind: "startup.completed", message: "Fixture startup completed." }) + "\n");
+  await new Promise(resolve => child.once("close", resolve));
+  return output.trim();
+}
+async function namedFixture() {
+  const f = await fixture();
+  await writeFile(path.join(f.root, ".env"),
+    "COMPOSE_PROJECT_NAME=named-app\nLOCAL_FRAMEWORK_DEPLOYMENT=named-app-dev\nLOCAL_AWS_REGION=us-east-1\nFLAG=1\n");
+  return f;
+}
+
+test("every start captures its log when the project's settings repeat its own name", async t => {
+  const f = await namedFixture();
+  t.after(f.dispose);
+  for (const start of [1, 2]) {
+    const prepared = await prepareDevelopmentObservation(f.root);
+    assert.equal(await captureStartup(f.root), "ready", `start ${start}`);
+    const page = await new CombinedDevelopmentLogReader(prepared.directory!).entries();
+    const control = readDevelopmentLogControl(f.root)!;
+    assert.deepEqual(page.run && { project: page.run.composeProject, key: page.run.repositoryKey, digest: page.run.declarationDigest,
+      deployment: page.run.binding.deployment, region: page.run.binding.region },
+    { project: "named-app", key: control.repositoryKey, digest: control.declarationDigest, deployment: "named-app-dev", region: "us-east-1" });
+    assert.ok(page.entries.some(entry => entry.kind === "startup.completed"));
+  }
+});
+
+test("a startup log an earlier version saved without its identity is replaced instead of blocking capture", async t => {
+  const f = await namedFixture();
+  t.after(f.dispose);
+  const prepared = await prepareDevelopmentObservation(f.root);
+  assert.equal(await captureStartup(f.root), "ready");
+  const spool = path.join(prepared.directory!, "bootstrap"), damaged = path.join(spool, prepared.runtimeSessionId!);
+  const file = path.join(damaged, "manifest.json"), manifest = JSON.parse(await readFile(file, "utf8"));
+  manifest.run = { ...manifest.run, composeProject: "[redacted]", repositoryKey: "ab[redacted]cd" };
+  await writeFile(file, JSON.stringify(manifest));
+  const next = await prepareDevelopmentObservation(f.root);
+  assert.equal(await captureStartup(f.root), "ready");
+  const runs = await new CombinedDevelopmentLogReader(next.directory!).runs();
+  assert.deepEqual(runs.map(run => run.runtimeSessionId), [next.runtimeSessionId]);
+  assert.equal(existsSync(damaged), false);
 });
 
 test("separate checkout roots isolate diagnostics even with identical Compose project names", async () => {
@@ -428,6 +476,21 @@ test("a declaration change during generation rotates the bootstrap pipe before l
     }
     await f.dispose();
   }
+});
+
+test("a startup that generated nothing keeps the diagnostics it just prepared", async () => {
+  const calls: string[] = [];
+  const options = {
+    previousRunId: "00000000-0000-4000-8000-000000000001",
+    prepare: async () => { calls.push("prepare"); return undefined; },
+    record: () => { calls.push("record"); },
+    close: async () => { calls.push("close"); },
+    start: async () => { calls.push("start"); },
+  };
+  assert.equal(await refreshDevelopmentObservation({ ...options, generated: false }), false);
+  assert.deepEqual(calls, []);
+  await refreshDevelopmentObservation({ ...options, generated: true });
+  assert.deepEqual(calls, ["prepare", "close"], "generation can add services, so its overlay is prepared again");
 });
 
 test("failed optional overlay preparation preserves the previous runtime capability", async () => {

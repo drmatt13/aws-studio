@@ -5,7 +5,7 @@ import type { JobView } from "../../shared/deploy";
 import type { Page } from "@playwright/test";
 import { inspectionStatus } from "./support/stack-inspection";
 import { connectionCatalogFixture } from "./support/aws-connections";
-import { LOCAL_DATABASE_PREPARATION_STEP, LOCAL_DATABASE_VERIFICATION_STEP } from "../../shared/operations";
+import { LOCAL_DATABASE_PREPARATION_STEP, LOCAL_DATABASE_VERIFICATION_STEP, LOCAL_START_STEPS } from "../../shared/operations";
 
 const controlFor = (page: Page) => page.getByRole("switch", { name: "Local runtime", exact: true, includeHidden: true });
 const detailsFor = (page: Page) => page.getByRole("button", { name: "Local runtime details", exact: true });
@@ -23,10 +23,9 @@ const dockerJob = (status: JobView["status"]): JobView => ({
 for (const width of [1440, 390]) test(`Docker-revived infrastructure alone reads Stopped, and Start is a normal start at ${width}px`, async ({ page, studio }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   const runtime = installLocalRuntime(studio);
-  // After a Docker restart only restart-policy database containers are back. No compute: the runtime is off.
+  // After a Docker restart only the restart-policy database container is back. No compute: the runtime is off.
   const revived = { ...localRuntimeView(), exported: { client: false },
-    services: [{ name: "postgres", container: "fixture-postgres", state: "running", health: "healthy" as const, oneShot: false, ports: "127.0.0.1:5432->5432/tcp" },
-      { name: "pgadmin", container: "fixture-pgadmin", state: "running", oneShot: false, ports: "127.0.0.1:5050->80/tcp" }] };
+    services: [{ name: "postgres", container: "fixture-postgres", state: "running", health: "healthy" as const, oneShot: false, ports: "127.0.0.1:5432->5432/tcp" }] };
   runtime.set(revived);
   await studio.goto();
   await expect(cardFor(page)).toContainText("Stopped");
@@ -42,10 +41,38 @@ for (const width of [1440, 390]) test(`Docker-revived infrastructure alone reads
   await page.keyboard.press("Enter");
   await expect.poll(() => runtime.submitted.map(entry => entry.kind)).toEqual(["local-start"]);
   expect(runtime.submitted[0]?.params.export).toBe(true);
-  await expect(cardFor(page)).toContainText("Preparing database");
+  await expect(cardFor(page)).toContainText("Starting containers");
   await runtime.finish(localRuntimeView("ready"));
   await expect(cardFor(page)).toContainText("Running");
   await expectActivityClosed(page);
+});
+
+for (const width of [1440, 390]) test(`one click opens pgAdmin in its own tab at ${width}px`, async ({ page, context, studio }, testInfo) => {
+  await page.setViewportSize({ width, height: 900 });
+  const runtime = installLocalRuntime(studio);
+  const running = localRuntimeView("ready");
+  runtime.set({ ...running, services: [...running.services,
+    { name: "postgres", container: "fixture-postgres", state: "running", health: "healthy", oneShot: false, ports: "127.0.0.1:5432->5432/tcp" }] });
+  let answer!: () => void, starts = 0;
+  const ready = new Promise<void>(resolve => { answer = resolve; });
+  studio.reply("POST", "/api/deploy/local/pgadmin", async route => { starts++; await ready; await route.fulfill({ json: { url: "http://127.0.0.1:5050" } }); });
+  await context.route("http://127.0.0.1:5050/**", route => route.fulfill({ contentType: "text/html", body: "<title>pgAdmin 4</title><h1>Login</h1>" }));
+  await studio.goto();
+  await detailsFor(page).click();
+  const details = page.getByRole("dialog", { name: "Local runtime" });
+  await expect(details).toContainText("Sign in to pgAdmin as admin@local.dev");
+  await assertAccessible(page);
+  await page.screenshot({ path: testInfo.outputPath("pgadmin-details.png"), fullPage: true });
+  const opened = page.waitForEvent("popup");
+  await details.getByRole("button", { name: "Open pgAdmin" }).click();
+  const tab = await opened;
+  await expect(tab.locator("body")).toContainText("Starting pgAdmin");
+  await expect(details.getByRole("button", { name: "Starting pgAdmin…" })).toBeDisabled();
+  answer();
+  await expect(tab.getByRole("heading", { name: "Login" })).toBeVisible();
+  await expect(details.getByRole("button", { name: "Open pgAdmin" })).toBeEnabled();
+  expect(starts).toBe(1);
+  expect(runtime.submitted).toEqual([]);
 });
 
 for (const width of [1440, 390]) test(`live compute without exported settings needs attention, stays stoppable and restarts cleanly at ${width}px`, async ({ page, studio }, testInfo) => {
@@ -54,7 +81,7 @@ for (const width of [1440, 390]) test(`live compute without exported settings ne
   runtime.set({ ...localRuntimeView("blocked"), exported: { client: false }, watch: { running: false }, client: { running: false },
     binding: undefined, profile: undefined, startedBy: "outside",
     readiness: { state: "blocked", observedAt: NOW,
-      message: "This checkout needs local development settings. Stop local runtime, then start it again to generate settings from your Development deployment. Existing database data is preserved." } });
+      message: "This checkout needs local development settings. Stop local runtime, then start it again to generate settings from your Development deployment." } });
   await studio.goto();
   await expect(cardFor(page)).toContainText("Needs attention");
   await expect(page.locator("body")).not.toContainText("Setup needed");
@@ -67,7 +94,7 @@ for (const width of [1440, 390]) test(`live compute without exported settings ne
   await page.keyboard.press("Enter");
   const help = page.getByRole("dialog", { name: "Local runtime", exact: true });
   await expect(help).toContainText("Stop local runtime, then start it again");
-  await expect(help).toContainText("Existing database data is preserved");
+  await expect(help).toContainText("generate settings from your Development deployment");
   await help.getByRole("button", { name: "Check again", exact: true }).click();
   expect(runtime.submitted).toEqual([]);
   await assertAccessible(page);
@@ -86,7 +113,7 @@ for (const width of [1440, 390]) test(`live compute without exported settings ne
   await page.keyboard.press("Enter");
   await expect.poll(() => runtime.submitted.map(entry => entry.kind)).toEqual(["local-stop", "local-start"]);
   expect(runtime.submitted[1]?.params.export).toBe(true);
-  await expect(cardFor(page)).toContainText("Preparing database");
+  await expect(cardFor(page)).toContainText("Starting containers");
   await runtime.finish(localRuntimeView("ready"));
   await expect(cardFor(page)).toContainText("Running");
   await expectActivityClosed(page);
@@ -111,10 +138,11 @@ test("a tab opened mid-operation shows what the checkout host is doing and can s
 });
 
 for (const { width, label } of [
+  { width: 1440, label: LOCAL_START_STEPS.containers },
+  { width: 390, label: LOCAL_START_STEPS.containers },
   { width: 1440, label: LOCAL_DATABASE_PREPARATION_STEP },
-  { width: 390, label: LOCAL_DATABASE_PREPARATION_STEP },
   { width: 1440, label: LOCAL_DATABASE_VERIFICATION_STEP },
-]) test(`failed ${label} explains local storage recovery without applying changes at ${width}px`, async ({ page, studio }, testInfo) => {
+]) test(`a database failure in ${label} explains local storage recovery without applying changes at ${width}px`, async ({ page, studio }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   installLocalRuntime(studio);
   const job: JobView = { id: "database-preflight-failure", kind: "local-start", params: {}, title: "Start development",
@@ -156,7 +184,7 @@ for (const width of [1440, 390]) test(`runtime starts and stops only after obser
   await expect(control).toHaveAttribute("aria-busy", "true");
   await expect(control).toBeFocused();
   // The status narrates the running step of the startup job.
-  await expect(card).toContainText("Preparing database");
+  await expect(card).toContainText("Starting containers");
   await expect(card).toHaveAttribute("data-scene", "starting");
   await expectActivityClosed(page);
   // A completed startup command still cannot claim ready while the observation is pending.
@@ -389,7 +417,7 @@ for (const width of [1440, 390]) test(`one switch press starts a stopped Docker 
   await expect.poll(() => runtime.submitted.map(entry => entry.kind)).toEqual(["docker-start", "local-start"]);
   expect(runtime.submitted[1]).toMatchObject({ kind: "local-start", params: { deployment: "browser-dev", profile: "browser", mode: "dev" } });
   await expect(control).toBeChecked();
-  await expect(card).toContainText("Preparing database");
+  await expect(card).toContainText("Starting containers");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
@@ -420,11 +448,10 @@ for (const width of [1440, 390]) test(`Docker help appears only when Docker cann
   await expect.poll(() => runtime.submitted.map(entry => entry.kind)).toEqual(["local-start"]);
   await expect(control).toBeChecked();
   await expect(control).toBeFocused();
-  await expect(cardFor(page)).toContainText("Preparing database");
+  await expect(cardFor(page)).toContainText("Starting containers");
 });
 
 for (const width of [1440, 390]) for (const reason of [
-  { id: "source", message: "Database source, migration history or dependencies changed after local storage was verified. Restart local runtime to rebuild its images, then review any pending local migration in Database." },
   { id: "missing-proof", message: "This local runtime has no current database source verification. Restart local runtime to rebuild the database image and verify the saved contract." },
   { id: "replaced-database", message: "Local PostgreSQL restarted or was recreated after its storage check. Restart local runtime to verify the current database; a new empty volume will initialize automatically." },
 ]) test(`database readiness proof invalidates Running for ${reason.id} at ${width}px`, async ({ page, studio }, testInfo) => {
@@ -460,6 +487,36 @@ for (const width of [1440, 390]) for (const reason of [
   await expect(help).toHaveCount(0);
   await expect(details).toBeFocused();
   await expect(control).toBeChecked();
+});
+
+for (const width of [1440, 390]) test(`a working runtime that started from older inputs restarts from the card in one click at ${width}px`, async ({ page, studio }, testInfo) => {
+  await page.setViewportSize({ width, height: 900 });
+  const runtime = installLocalRuntime(studio);
+  const message = "package-lock.json changed after the local runtime started. Restart it to apply the change.";
+  runtime.set({ ...localRuntimeView("ready"), lifecycle: "outdated",
+    readiness: { state: "blocked", observedAt: NOW, message, remedy: "restart", outdated: true } });
+  await studio.goto();
+  const card = cardFor(page), restart = page.getByRole("button", { name: "Restart local runtime", exact: true });
+  await expect(card).toContainText("Restart to apply changes");
+  await expect(card).not.toContainText("Needs attention");
+  await expect(card).toHaveAttribute("data-scene", "running");
+  await expect(controlFor(page)).toBeChecked();
+  await assertAccessible(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("runtime-outdated.png"), fullPage: true });
+  await detailsFor(page).click();
+  const details = page.getByRole("dialog", { name: "Local runtime", exact: true });
+  await expect(details).toContainText(message);
+  await page.screenshot({ path: testInfo.outputPath("runtime-outdated-details.png"), fullPage: true });
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  await restart.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => runtime.submitted.map(entry => entry.kind)).toEqual(["local-restart"]);
+  await expect(card).toContainText("Starting containers");
+  await runtime.finish(localRuntimeView("ready"));
+  await expect(card).toContainText("Running");
+  await expect(restart).toHaveCount(0);
 });
 
 test("partial startup failure keeps cleanup available and a later start is explicit", async ({ page, studio }) => {

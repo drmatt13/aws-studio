@@ -399,7 +399,9 @@ services:
 
   pgadmin:
     image: dpage/pgadmin4
-    restart: unless-stopped
+    # Started only when someone opens it: Open pgAdmin in Studio, or
+    # `docker compose --profile pgadmin up --detach --no-deps pgadmin`.
+    profiles: [pgadmin]
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@local.dev
       PGADMIN_DEFAULT_PASSWORD: password

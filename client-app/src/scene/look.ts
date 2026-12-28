@@ -1,5 +1,6 @@
 import type { IconKey } from "../icons";
 import type { EdgeCategory } from "../lookup";
+import type { ConnectionMark } from "../connections";
 import { NODE_CAPTION } from "./labels";
 import type { Island, Region } from "./types";
 
@@ -35,6 +36,8 @@ const WEBSOCKET_BLUE = "#2F6FEB";
  */
 export const ISSUE_COLOR = { error: "#ff5f6d", warning: "#f0b96b" } as const;
 export const ISSUE_COLOR_LIGHT = { error: "#c9303d", warning: "#b7791f" } as const;
+/** A supply wire with nothing to carry. Neutral, so the red wires past it say what is broken. */
+export const UNSET_COLOR = { dark: "#93a0b1", light: "#6b7380" } as const;
 
 /** The dark plate behind a role badge's glyph, unless the badge has a backdrop of its own. */
 export const ROLE_BADGE_PLATE = "#121b28";
@@ -377,7 +380,7 @@ export interface MapLook {
        * strength, so lighting a connection never dims its pipe. */
       readonly conduit: number;
     };
-    readonly marker: { readonly fill: string; readonly stroke: string };
+    readonly marker: { readonly fill: string; readonly stroke: Readonly<Record<ConnectionMark, string>> };
   };
   /** A trim colour as a line on this theme's slab tops. */
   readonly trimLine: (trim: Rgb) => Rgb;
@@ -446,7 +449,7 @@ const DARK_LOOK: MapLook = {
     restingStrength: 1,
     glow: 0.8,
     flow: { core: () => [255, 250, 236], blend: "lighter", halo: 0.3, body: [0.12, 0.75], conduit: 0.4 },
-    marker: { fill: "#191c25", stroke: ISSUE_COLOR.error },
+    marker: { fill: "#191c25", stroke: { error: ISSUE_COLOR.error, unset: UNSET_COLOR.dark } },
   },
   trimLine: (trim) => trim,
   caption: {
@@ -548,7 +551,7 @@ const LIGHT_LOOK: MapLook = {
     glow: 0.22,
     // Daylight paints the flow like dye: denser fluid is deeper in colour, where dark's flow glows brighter.
     flow: { core: (wire) => round(mix(wire, LIGHT_INK, 0.35)), blend: "source-over", halo: 0.18, body: [0.12, 1], conduit: 0.42 },
-    marker: { fill: "#ffffff", stroke: ISSUE_COLOR_LIGHT.error },
+    marker: { fill: "#ffffff", stroke: { error: ISSUE_COLOR_LIGHT.error, unset: UNSET_COLOR.light } },
   },
   // The trim as an accent: one weight for every family, a clean colour rather than one mixed toward ink.
   // Only the painted line changes; shadows and their bounce read the trim itself (`render.ts` shadowColor).

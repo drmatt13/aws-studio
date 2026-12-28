@@ -28,6 +28,7 @@ import { EntityName } from "../EntityName";
 import { BooleanField, FieldRow } from "../FieldRow";
 import { HttpRoutes } from "../HttpRoutes";
 import { IssueNotice } from "../IssueNotice";
+import { CustomResourceTrigger } from "../CustomResourceTrigger";
 import { DottedName, FormGroup, InspectorDisclosure, InspectorFact, InspectorFacts, InspectorKind, InspectorSection } from "../InspectorUI";
 import { LambdaGatewayBindings } from "../LambdaGatewayBindings";
 import { PlacementControl, placementEditable } from "../NetworkControls";
@@ -232,13 +233,18 @@ export function TargetView(props: { readonly target: ModelTarget }) {
     "lambda.bundling.sourceMap",
   ]);
   const settingOrder = ["lambda.memorySize", "lambda.timeoutSeconds", "lambda.logRetentionDays", "lambda.reservedConcurrentExecutions", "lambda.provisionedConcurrentExecutions"];
-  const productionHooks = facts.filter(fact => fact.field.startsWith("productionHooks."));
+  const trigger = facts.find(fact => fact.field === "trigger");
+  const runsOnce = trigger !== undefined && draft.effective(target.ref, trigger) === "manual";
+  // Deployments never call a run-once function. Keep a switch that is still on reachable, because it blocks saving.
+  const hookFacts = facts.filter(fact => fact.field.startsWith("productionHooks."));
+  const productionHooks = runsOnce && !hookFacts.some(fact => draft.effective(target.ref, fact) === true) ? [] : hookFacts;
   const settings = facts
     .filter(
       (fact) =>
         !buildFields.has(fact.field) &&
         !fact.field.endsWith("subnet") &&
         fact.field !== "deploy" &&
+        fact.field !== "trigger" &&
         fact.field !== "http.auth" &&
         !fact.field.startsWith("productionHooks.") &&
         fact.field !== "events.localReplay",
@@ -295,6 +301,7 @@ export function TargetView(props: { readonly target: ModelTarget }) {
           : undefined}
       >
         <TargetDeploymentControls target={target} />
+        {trigger ? <CustomResourceTrigger key={target.ref} target={target} fact={trigger} editability={editability.trigger} /> : null}
         {productionHooks.length ? (
           <FormGroup title="Production stack hooks">
             <div className="min-w-0">

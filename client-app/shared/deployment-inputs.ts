@@ -9,6 +9,9 @@ export const LOCAL_TEST_ACCOUNT_INPUTS = ["LOCAL_TEST_USER_EMAIL", "LOCAL_TEST_U
 export const LOCAL_TEST_PASSWORD = "LOCAL_TEST_USER_PASSWORD";
 
 /** Requirement resolution metadata only. Never contains an authored value. */
+/** The reason a declaration's own `.required()` gives. */
+export const DECLARED_REQUIRED = "Marked required in the resource declaration.";
+
 export interface InputRequirement {
   readonly resource: string;
   readonly name: string;

@@ -255,6 +255,16 @@ export class DevelopmentLogStore {
           await this.recoverFiles(id);
           continue;
         }
+        // Earlier versions redacted the identity they saved; nothing can match such a run again.
+        if (
+          [manifest.run.repositoryKey, manifest.run.composeProject].some(
+            (value) => value.includes("[redacted]"),
+          )
+        ) {
+          await this.recoverFiles(id);
+          this.retired.add(id);
+          continue;
+        }
         if (
           manifest.run.repositoryKey !== this.control.repositoryKey ||
           manifest.run.composeProject !== this.control.composeProject
@@ -1142,12 +1152,14 @@ function safeRun(value: DevelopmentLogRun): DevelopmentLogRun {
       ...(gap.count === undefined ? {} : { count: gap.count }),
     };
   });
+  // Identity is compared, not displayed as captured text. Every value in the project's settings is
+  // registered as private, so redacting these would hide the app's own name and even digits of a hash.
   return {
     runtimeSessionId: value.runtimeSessionId,
-    repositoryKey: safeMetadataText(value.repositoryKey, 128),
-    composeProject: safeMetadataText(value.composeProject, 128),
-    bindingId: safeMetadataText(value.bindingId),
-    declarationDigest: safeMetadataText(value.declarationDigest),
+    repositoryKey: value.repositoryKey,
+    composeProject: value.composeProject,
+    bindingId: value.bindingId,
+    declarationDigest: value.declarationDigest,
     startedAt: value.startedAt,
     ...(value.endedAt ? { endedAt: value.endedAt } : {}),
     ...(value.heartbeatAt ? { heartbeatAt: value.heartbeatAt } : {}),
@@ -1157,10 +1169,10 @@ function safeRun(value: DevelopmentLogRun): DevelopmentLogRun {
     gaps,
     binding: {
       ...(validText(value.binding.deployment, 128)
-        ? { deployment: safeMetadataText(value.binding.deployment, 128) }
+        ? { deployment: value.binding.deployment }
         : {}),
       ...(validText(value.binding.region, 64)
-        ? { region: safeMetadataText(value.binding.region, 64) }
+        ? { region: value.binding.region }
         : {}),
       ...(typeof value.binding.account === "string" &&
       /^\d{12}$/.test(value.binding.account)

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { ArrowDown, ArrowUp, GripVertical, X } from "lucide-react";
-import { CUSTOM_RESOURCE_OPERATIONS, type CustomResourceOperation } from "aws-studio/config";
-import type { CustomResourceRunRequest, CustomResourceRunResult } from "../../../shared/custom-resources";
+import { CUSTOM_RESOURCE_OPERATIONS } from "aws-studio/config";
+import type { CustomResourceRunOperation, CustomResourceRunRequest, CustomResourceRunResult } from "../../../shared/custom-resources";
 import { ApiError, call } from "../../http";
 import { iconUrl } from "../../icons";
 import { Button } from "../../ui/Button";
@@ -12,17 +12,19 @@ import { popoverTitleClasses } from "../../ui/Surface";
 import { EntityIcon } from "../EntityIcon";
 import { mapDockPopoverClasses, mapFloatingButtonClasses } from "../map-styles";
 
-const label = { create: "Create", modify: "Modify", delete: "Delete" };
+const label = { create: "Create", modify: "Modify", delete: "Delete", invoke: "Run" };
 const statusLabel = { succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled" };
 
 export interface CustomResourceTestTarget {
   readonly id: string;
   readonly name: string;
   readonly local: boolean;
+  /** Runs once on request, and is never part of a lifecycle test. */
+  readonly manual?: boolean;
 }
 
 type Run = { scope?: string; revision: string } & (
-  | { operation: CustomResourceOperation }
+  | { operation: CustomResourceRunOperation }
   | { result: CustomResourceRunResult }
   | { error: string }
 );
@@ -31,19 +33,21 @@ export function useCustomResourceRun(revision: string, defaultOrder: readonly st
   const [run, setRun] = useState<Run>();
   const busy = useRef(false);
 
-  async function start(operation: CustomResourceOperation, targets: readonly string[], scope?: string) {
+  async function start(operation: CustomResourceRunOperation, targets: readonly string[], scope?: string) {
     if (busy.current || !targets.length) return;
     busy.current = true;
     setRun({ scope, revision, operation });
-    const isDefault = targets.length === defaultOrder.length && targets.every((id, index) => id === defaultOrder[index]);
+    const isDefault = operation !== "invoke" && targets.length === defaultOrder.length && targets.every((id, index) => id === defaultOrder[index]);
     try {
       const request: CustomResourceRunRequest = { mode: "dev", operation, revision, ...(!isDefault && { targets }) };
-      const result = await call<CustomResourceRunResult>("/custom-resources/run", request);
+      const result = await call<CustomResourceRunResult | { readonly error: string }>("/custom-resources/run", request);
+      // After half a minute the response has already started, so a late failure can only arrive in its body.
+      if ("error" in result) throw new Error(result.error);
       setRun({ scope, revision, result });
     } catch (problem) {
       const oldStudio = !isDefault && problem instanceof ApiError && problem.status === 400 &&
         problem.message === "Choose Create, Modify, or Delete in Development declaration mode.";
-      setRun({ scope, revision, error: oldStudio ? "Restart Studio to use the new Custom Resource test order."
+      setRun({ scope, revision, error: oldStudio ? "Restart Studio, then try again."
         : problem instanceof Error ? problem.message : "Could not test Custom Resources." });
     } finally {
       busy.current = false;
@@ -93,6 +97,35 @@ export function CustomResourceActions({ tests, targets, scope, first }: {
   </>;
 }
 
+/** One run-once function. A click runs it; `start` ignores further clicks until that run settles. */
+export function CustomResourceRunOnce({ tests, target, first, children }: {
+  readonly tests: CustomResourceTests;
+  readonly target: CustomResourceTestTarget;
+  readonly first?: Ref<HTMLButtonElement>;
+  readonly children?: ReactNode;
+}) {
+  const current = tests.run?.scope === target.id ? tests.run : undefined;
+  const pending = !!current && "operation" in current;
+  const status = current && "result" in current ? current.result.results[0]?.status : undefined;
+  const error = current && "error" in current ? current.error : undefined;
+
+  return <div className="grid min-w-0 gap-1 text-caption text-map-text">
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="flex min-w-0 flex-1 items-center gap-2 wrap-anywhere">{children}</span>
+      <Button ref={first} type="button" size="dense" aria-label={`Run ${target.name}`} aria-busy={pending}
+        aria-disabled={tests.pending || !target.local}
+        className={cx("shrink-0 aria-disabled:opacity-50", tests.pending ? "cursor-wait" : "aria-disabled:cursor-not-allowed")}
+        onClick={() => { if (target.local) void tests.start("invoke", [target.id], target.id); }}>Run</Button>
+    </div>
+    <div role="status">
+      {pending ? "Running…" : status ? <span className={cx(status === "failed" && "text-map-error-text")}>
+        {statusLabel[status]}{status === "failed" ? ". See the function’s Development Logs for details." : null}
+      </span> : null}
+    </div>
+    {error ? <p role="alert" className="m-0 text-map-error-text wrap-anywhere">{error}</p> : null}
+  </div>;
+}
+
 function savedOrder(storageKey: string): string[] {
   try {
     const saved: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
@@ -101,11 +134,13 @@ function savedOrder(storageKey: string): string[] {
   return [];
 }
 
-export function CustomResourceRun({ repository, targets, tests }: {
+export function CustomResourceRun({ repository, targets: all, tests }: {
   readonly repository: string;
   readonly targets: readonly CustomResourceTestTarget[];
   readonly tests: CustomResourceTests;
 }) {
+  const targets = all.filter(target => !target.manual);
+  const once = all.filter(target => target.manual);
   const storageKey = `framework-studio:custom-resource-test-order:${repository}`;
   const [order, setOrder] = useState(() => savedOrder(storageKey));
   const remaining = new Map(targets.map(target => [target.id, target]));
@@ -161,22 +196,23 @@ export function CustomResourceRun({ repository, targets, tests }: {
 
   return <div ref={root} data-ui="custom-resource-run" className="pointer-events-auto relative z-5 shrink-0">
     <button ref={trigger} type="button" className={mapFloatingButtonClasses}
-      aria-label="Test Custom Resources" title="Test Custom Resources" aria-haspopup="dialog"
+      aria-label="Run Custom Resources" title="Run Custom Resources" aria-haspopup="dialog"
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>
       <img src={iconUrl("customResource")} alt="" className="size-5 rounded-sm" />
     </button>
-    {open ? <div id={id} role="dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}
+    {open ? <div id={id} role="dialog" aria-labelledby={`${id}-title`} aria-describedby={targets.length ? `${id}-description` : undefined}
       className={mapDockPopoverClasses}
       onKeyDown={event => {
         if (event.key === "Escape") { event.preventDefault(); close(); }
         else wrapPopoverTab(event);
       }}>
       <div className="flex items-center justify-between gap-3">
-        <h2 id={`${id}-title`} className={popoverTitleClasses}>Test Custom Resources</h2>
-        <IconButton aria-label="Close Custom Resource tests" type="button" variant="quiet" size="compact" onClick={close}>
+        <h2 id={`${id}-title`} className={popoverTitleClasses}>Run Custom Resources</h2>
+        <IconButton aria-label="Close Custom Resources" type="button" variant="quiet" size="compact" onClick={close}>
           <X size={16} aria-hidden />
         </IconButton>
       </div>
+      {targets.length ? <>
       <p id={`${id}-description`} className="mt-2 mb-3 text-caption text-map-muted">
         {enabled.length ? `Send a lifecycle event to ${enabled.length} local ${enabled.length === 1 ? "function" : "functions"} in the order below.` : "No Custom Resources are enabled locally."}
       </p>
@@ -227,6 +263,22 @@ export function CustomResourceRun({ repository, targets, tests }: {
       </ol>
       <div className="sr-only" role="status">{announcement}</div>
       <CustomResourceActions tests={tests} targets={enabled} first={first} />
+      </> : null}
+      {once.length ? <section aria-labelledby={`${id}-once`} className={cx("mt-3", targets.length > 0 && "border-t border-map-rule pt-3")}>
+        {targets.length ? <h3 id={`${id}-once`} className="m-0 mb-1 text-caption font-medium text-map-muted">Run once</h3>
+          : <p id={`${id}-once`} className="m-0 mb-1 text-caption text-map-muted">Each function runs once, on your local stack.</p>}
+        <ul className="m-0 grid list-none divide-y divide-map-rule p-0">
+          {once.map((target, index) => <li key={target.id} className="py-2">
+            <CustomResourceRunOnce tests={tests} target={target} first={!targets.length && index === 0 ? first : undefined}>
+              <EntityIcon icon="lambda" badge="customResource" size={22} badgeSize={14} />
+              <span className="min-w-0 wrap-anywhere">
+                {target.name}
+                {!target.local ? <span className="block text-map-muted">Not enabled locally</span> : null}
+              </span>
+            </CustomResourceRunOnce>
+          </li>)}
+        </ul>
+      </section> : null}
     </div> : null}
   </div>;
 }

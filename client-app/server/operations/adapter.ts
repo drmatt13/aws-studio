@@ -47,7 +47,10 @@ function contextFor(root: string, state: string, planId?: string, note: (text: s
     root, env, tools, plans, observer, run: runCommand, managed: {},
     teardowns: new TeardownStore(state), exportDirectory: exportDirectory(root, env),
     local: new LocalEnvironment(root, tools, runCommand, env, exportDirectory(root, env), state),
-    jobs: { holder: lock => persistedLocalHolder(state, lock) },
+    jobs: {
+      holder: lock => persistedLocalHolder(state, lock),
+      cancel: () => { throw new Error("Persistent development sessions are not runner operations."); },
+    },
     targets: () => repositoryTargets(root).map(entry => ({ ...entry })),
     profiles: () => observer.profiles(),
     probeDocker: () => probeDocker(tools, runCommand, env),

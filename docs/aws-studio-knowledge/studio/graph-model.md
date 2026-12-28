@@ -154,6 +154,9 @@ default (`modes`, filled by `withDeploymentInputs` from the declaration or, for 
 from each graph's own answer) and sanitized outcomes for declared client comparisons. A field's
 preview infers whether it is generated from those facts and the file's line presence. Hover and connection
 details say `Maps into`; the client's incoming connection list says `Mapped from`.
+When the mapped input lacks its required value, `withClientEnvironment` copies that input's
+missing `inputRequirement` onto the edge, so the wire carries the same error marker as the
+CDK file's supply link in that graph.
 Layout uses this source-to-client direction without reversing these edges.
 Local URL inputs are declared under `inputs.client` with `.only("dev")`, so Production holds
 them as absent inputs that keep their kind and name.

@@ -11,6 +11,9 @@ export const {{handler}} = async (event: CustomResourceEvent): Promise<void> => 
     case "delete":
       // Clean up application state while the deployment still exists.
       return;
+    case "invoke":
+      // Do the work once, when you choose Run in Studio (trigger: "manual").
+      return;
   }
 };
 `;

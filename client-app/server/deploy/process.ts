@@ -4,8 +4,9 @@ import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { connectionEnvironment } from "aws-studio/cli/aws-connections";
 import { COMMAND_NOT_FOUND } from "aws-studio/cli/owned-process.cjs";
-import { start, stopTree, tethered, TETHER, type CommandSpec } from "aws-studio/source/process";
-export { start, stopTree, tethered, TETHER, type CommandSpec };
+import { start as startSupervised, stopTree as stopSupervised, tethered, TETHER, type CommandSpec } from "aws-studio/source/process";
+import { WindowsLauncher } from "./windows-launcher";
+export { tethered, TETHER, type CommandSpec };
 import { developmentObservationComposeArgs } from "aws-studio/cli/development-log-compose";
 import { composeProjectName } from "aws-studio/cli/compose-project-ownership.mjs";
 import { projectRuntime, projectRuntimeEnvironment } from "../project-runtime";
@@ -29,6 +30,24 @@ export interface CommandResult {
 
 /** Runs a command to completion and captures its output. Injected in tests. */
 export type Runner = (spec: CommandSpec, options?: { timeoutMs?: number; inputLine?: string }) => Promise<CommandResult>;
+
+/** Windows only: the shipped supervisor compiled once, so a command does not wait for a compiler. */
+export const windowsLauncher = WindowsLauncher.forUser();
+const launched = new WeakSet<ChildProcess>();
+
+export function start(spec: CommandSpec): ChildProcess {
+  const child = windowsLauncher?.start(spec);
+  if (!child) return startSupervised(spec);
+  launched.add(child);
+  return child;
+}
+
+/** Stops a process and everything it started. */
+export function stopTree(child: ChildProcess, graceful = true): void {
+  // Ending the launcher closes its job, and Windows then ends every process inside it.
+  if (launched.has(child)) { child.kill("SIGTERM"); return; }
+  stopSupervised(child, graceful);
+}
 
 /** Credentials a request must never carry into a child: the selected profile decides. */
 const DROPPED = [

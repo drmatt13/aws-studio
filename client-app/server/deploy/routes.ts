@@ -108,6 +108,8 @@ export function deployRouter(service: DeployService): express.Router {
     return { text: await service.local.logs(validService(request.query.service), tail) };
   }));
 
+  router.post("/local/pgadmin", (_request, response) => send(response, () => service.local.openPgAdmin()));
+
   router.post("/preferences", (request, response) => send(response, () => service.preferences.update(request.body ?? {})));
 
   return router;

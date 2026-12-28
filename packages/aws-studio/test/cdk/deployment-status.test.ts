@@ -82,6 +82,20 @@ test("status adds events, pending change sets and whether local development can 
   } finally { account.dispose(); }
 });
 
+test("status reads independent records together instead of one after another", () => {
+  const account = fakeAccount({ regions: { [REGION]: { stacks: [frameworkStack(DEV_DEPLOYMENT, "CognitoStack", "dev")] } }, overlap: [
+    ["cloudformation describe-stacks", "ssm get-parameters-by-path"],
+    ["cloudformation describe-stack-events", "cloudformation list-change-sets"],
+  ] });
+  try {
+    const result = status(account.env, "status", "--profile", "dev", "--json");
+    assert.equal(result.status, 0, result.text || result.stderr);
+    assert.equal(result.json.detail.events[0].stack, `${DEV_DEPLOYMENT}-CognitoStack`);
+    assert.deepEqual(result.json.unreadable, []);
+    assert.equal(account.calls()[0]!.key, "sts get-caller-identity", "nothing is read before the identity is known");
+  } finally { account.dispose(); }
+});
+
 test("watch reports stack state and stops once nothing is changing", () => {
   const account = fakeAccount({ regions: { [REGION]: { stacks: [frameworkStack(DEV_DEPLOYMENT, "CognitoStack", "dev")] } } });
   try {

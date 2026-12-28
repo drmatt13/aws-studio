@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DockerPresence } from "../../../shared/machine";
-import { changesAws, LOCAL_DATABASE_PREPARATION_STEP, LOCAL_DATABASE_VERIFICATION_STEP, type JobStep, type JobView } from "../../../shared/operations";
+import { changesAws, databaseStartupFailed, type JobStep, type JobView } from "../../../shared/operations";
 import { Link } from "@tanstack/react-router";
 import { ActivityHistory, JobGlyph } from "./ActivityHistory";
 import { Elapsed } from "./ActivityClock";
@@ -346,8 +346,7 @@ export function Activity(props: {
                 <JobHeader job={job} docker={props.docker} onCancel={props.onCancel} />
                 {job.observationProblem ? <p role="status" className="m-0 flex-none px-4 pb-2 text-caption text-caution">{job.observationProblem}</p> : null}
                 <JobSteps job={job} />
-                {job.status === "failed" && ["local-start", "local-restart"].includes(job.kind)
-                  && job.steps?.some(step => [LOCAL_DATABASE_PREPARATION_STEP, LOCAL_DATABASE_VERIFICATION_STEP].includes(step.label) && step.status === "failed") ? (
+                {databaseStartupFailed(job) ? (
                   <p className="m-0 px-4 pb-2 text-caption">
                     <span className="text-quiet"> Empty local storage is initialized during startup. Inspect this target's existing objects, signature or pending migrations before retrying.</span>
                   </p>

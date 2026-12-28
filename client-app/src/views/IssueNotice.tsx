@@ -12,6 +12,7 @@ export function IssueGlyph({ issue, size = 14 }: { readonly issue: EntityIssue; 
 /**
  * An entity's issues in its inspector, as the header's last element: the hover card's titles and
  * sentences, errors first, in the shared notice treatment. Errors are alerts; warnings are notes.
+ * The last line says what to do, in the title's colour so the notice reads as one.
  */
 export function IssueNotice({
   issues,
@@ -44,6 +45,11 @@ export function IssueNotice({
               {detail}
             </p>
           ))}
+          {issue.remedy ? (
+            <p data-slot="issue-remedy" className={cx("mt-2 mb-0 text-caption font-medium wrap-anywhere", issue.severity === "error" ? "text-refuse" : "text-local")}>
+              {issue.remedy}
+            </p>
+          ) : null}
         </div>
       ))}
     </div>

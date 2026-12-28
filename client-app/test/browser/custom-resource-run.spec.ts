@@ -5,8 +5,8 @@ import { installLocalRuntime, localRuntimeView } from "./support/local-runtime";
 for (const width of [1440, 390]) test(`Custom Resource batch testing uses the ready Development map at ${width}px`, async ({ page, studio }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   const runtime = installLocalRuntime(studio);
-  const button = page.getByRole("button", { name: "Test Custom Resources", exact: true });
-  const dialog = page.getByRole("dialog", { name: "Test Custom Resources", exact: true });
+  const button = page.getByRole("button", { name: "Run Custom Resources", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Run Custom Resources", exact: true });
   const source = page.getByRole("group", { name: "Source environment", exact: true });
   const create = dialog.getByRole("button", { name: "Create", exact: true });
   const modify = dialog.getByRole("button", { name: "Modify", exact: true });
@@ -126,5 +126,47 @@ for (const width of [1440, 390]) test(`Custom Resource batch testing uses the re
     { mode: "dev", operation: "create", revision: "custom-resource-revision", targets },
     { mode: "dev", operation: "delete", revision: "custom-resource-revision", targets },
     ...(width === 1440 ? [{ mode: "dev", operation: "create", revision: "custom-resource-revision", targets: ["lambda:fixture-0"] }] : []),
+  ]);
+});
+
+test("a run-once function starts on one click and stays out of lifecycle tests", async ({ page, studio }, testInfo) => {
+  const runtime = installLocalRuntime(studio);
+  const model = studio.response.snapshot.models.dev;
+  Object.assign(model, { targets: model.targets.map((target, index) => index < 3 ? { ...target, role: "customResource",
+    ...(index ? { trigger: "manual" } : {}), lanes: { ...target.lanes, local: index !== 2 } } : target) });
+  let finish!: () => void;
+  const resume = new Promise<void>(resolve => { finish = resolve; });
+  studio.reply("POST", "/api/custom-resources/run", async route => {
+    const request = route.request().postDataJSON() as CustomResourceRunRequest;
+    if (request.operation === "invoke") await resume;
+    return route.fulfill({ json: { operation: request.operation, operationId: "run",
+      results: (request.targets ?? ["lambda:fixture-0"]).map(target => ({ target, status: "succeeded" })) } });
+  });
+  runtime.set(localRuntimeView("ready"));
+  await studio.goto();
+  await page.getByRole("button", { name: "Run Custom Resources", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Run Custom Resources", exact: true });
+  await expect(dialog).toContainText("1 local function in the order below");
+  await expect(dialog.getByRole("list", { name: "Custom Resource test order" }).getByRole("listitem")).toHaveText(["Fixture handler 0"]);
+  const once = dialog.getByRole("region", { name: "Run once" });
+  const run = once.getByRole("button", { name: "Run Fixture handler 1", exact: true });
+  await expect(once.getByRole("button", { name: "Run Fixture handler 2", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await assertAccessible(page);
+
+  // One click runs it; the second click of a double click must not start another.
+  await run.dblclick();
+  try {
+    await expect(once).toContainText("Running…");
+    await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(run).toHaveAttribute("aria-busy", "true");
+    await page.screenshot({ path: testInfo.outputPath("run-once-running.png") });
+  } finally { finish(); }
+  await expect(once).toContainText("Succeeded");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toContainText("Delete results");
+  const revision = studio.response.snapshot.revision;
+  expect(studio.requests.filter(request => request.path === "/api/custom-resources/run").map(request => request.body)).toEqual([
+    { mode: "dev", operation: "invoke", revision, targets: ["lambda:fixture-1"] },
+    { mode: "dev", operation: "delete", revision },
   ]);
 });

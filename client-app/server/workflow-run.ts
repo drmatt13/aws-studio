@@ -1,6 +1,7 @@
 import { assertPayloadWithinLimit } from "aws-studio/config";
 import { EditError } from "aws-studio/source/io";
 import type { LocalRunView } from "../shared/deploy";
+import { localWorkRefusal } from "../shared/local-lifecycle";
 import type { Snapshot } from "../shared/model";
 import type { LocalWorkflowRunRequest, LocalWorkflowRunResult } from "../shared/workflow-run";
 import type { CommandResult } from "./deploy/process";
@@ -58,9 +59,8 @@ export async function runLocalWorkflow(value: unknown, context: WorkflowRunConte
     throw new EditError(409, "Choose a workflow enabled for local execution.");
   }
   const local = await context.localStatus();
-  if (local.lifecycle !== "running" || local.operation || local.observationProblem || local.ownershipConflict) {
-    throw new EditError(409, "Run the local stack before invoking the workflow.");
-  }
+  const refusal = localWorkRefusal(local, "invoking the workflow");
+  if (refusal) throw new EditError(409, refusal);
   const runner = await context.runnerCommand(local);
   developmentModel(context.snapshot(), request.revision);
 

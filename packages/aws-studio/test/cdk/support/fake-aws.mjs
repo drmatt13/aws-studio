@@ -7,6 +7,8 @@
  * verb that is not a read fails, which is how tests prove a command only
  * observes. state.failures maps "<service> <operation>" to an error kind
  * (expired, denied, no-credentials, profile, not-found) to simulate failures.
+ * state.overlap lists groups of operations that must be in flight together: each
+ * waits until every other one of its group was called, and fails if one never is.
  *
  * A read never writes the state file, and a write replaces it whole: the
  * scripts run several of these at once (a watch beside a deployment).
@@ -58,6 +60,14 @@ const STDERR = {
 function fail(kind, message) {
   process.stderr.write(`${message ?? STDERR[kind] ?? kind}\n`);
   process.exit(254);
+}
+for (const group of (state.overlap ?? []).filter((entry) => entry.includes(key))) {
+  const deadline = Date.now() + 10_000;
+  const called = () => new Set(readFileSync(`${statePath}.calls.jsonl`, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line).key));
+  while (!group.every((entry) => called().has(entry))) {
+    if (Date.now() > deadline) fail("overlap", `fake-aws: ${key} ran alone; expected ${group.join(" and ")} together`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
 }
 const reply = (value) => { save(); process.stdout.write(JSON.stringify(value)); process.exit(0); };
 

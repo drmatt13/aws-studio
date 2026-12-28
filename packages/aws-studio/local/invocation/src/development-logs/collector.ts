@@ -2,9 +2,10 @@ import {
   followDevelopmentComposeOutput,
   type ComposeOutputDependencies,
 } from "./compose-output";
-import { lstat } from "node:fs/promises";
+import { chmod, lstat } from "node:fs/promises";
 import {
   developmentWriterIdentity,
+  restrictWindowsHostDirectory,
   type DevelopmentWriterIdentity,
 } from "./writer-identity";
 import path from "node:path";
@@ -287,16 +288,23 @@ export async function startDevelopmentLogCollector(options: {
         await assertLogDirectory(directory);
         writerIdentity = {};
       } else {
-        writerIdentity = developmentWriterIdentity({
+        const facts = (current: typeof info) => ({
           platform: process.platform,
           processUid: process.getuid?.(),
-          ownerUid: info.uid,
-          mode: info.mode,
-          isDirectory: info.isDirectory(),
-          isSymbolicLink: info.isSymbolicLink(),
+          ownerUid: current.uid,
+          mode: current.mode,
+          isDirectory: current.isDirectory(),
+          isSymbolicLink: current.isSymbolicLink(),
           daemonOperatingSystem,
           control,
         });
+        const restricted = await restrictWindowsHostDirectory(
+          facts(info),
+          (mode) => chmod(directory, mode),
+        );
+        writerIdentity = developmentWriterIdentity(
+          facts(restricted ? await lstat(directory) : info),
+        );
       }
     } catch {
       /* Unknown filesystem ownership disables capture; application execution continues. */

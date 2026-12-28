@@ -338,6 +338,11 @@ export class BatchEditor {
     }) && !resolveProjectInstallation(this.root).compatibility.capabilities.includes("api-gateway-lifecycle")) {
       throw new EditError(422, "Review a compatible framework upgrade before changing API gateway deployment or authorization, or removing an API gateway.");
     }
+    // An older framework ignores the setting, so its runner would keep sending the function Create, Modify and Delete.
+    if (edits.some(edit => edit.kind === "field" && edit.intent.field === "trigger" && edit.intent.value === "manual")
+      && !resolveProjectInstallation(this.root).compatibility.capabilities.includes("custom-resource-run-once")) {
+      throw new EditError(422, "Upgrade this project's framework before setting a function to Run once.");
+    }
     if (edits.some(edit => edit.kind === "removeNetwork") && edits.length !== 1) throw new EditError(422, "Review a VPC removal on its own. Reassign its consumers first.");
     if (edits.some(edit => edit.kind === "removeDatabase") && edits.length !== 1) throw new EditError(422, "Review RDS removal on its own. Update its workload connections first.");
     let creation: ReturnType<typeof planCreation> | undefined;

@@ -49,6 +49,19 @@ test("--detach starts the stack in the background from the repository root, with
   } finally { docker.dispose(); }
 });
 
+test("startup resolves the Compose configuration once and rechecks ownership right before Compose", () => {
+  const docker = engine({});
+  try {
+    const result = docker.dev("--detach", "--skip-generation", "--profile", "dev");
+    assert.equal(result.status, 0, result.output);
+    const commands = docker.calls().map((call: any) => call.args.slice(0, call.args[0] === "ps" ? 1 : 2).join(" "));
+    assert.equal(commands.filter((command: string) => command === "compose config").length, 1, "one startup reads one configuration");
+    const up = commands.indexOf("compose up");
+    assert.ok(commands.lastIndexOf("ps", up) > commands.lastIndexOf("image ls", up), "another checkout may claim the project while images are reconciled");
+    assert.ok(commands.indexOf("ps") < commands.indexOf("compose config"), "ownership is known before anything else runs");
+  } finally { docker.dispose(); }
+});
+
 test("--detach fails, naming the engine, when Docker is not running", () => {
   const docker = engine({ engine: "stopped" });
   try {

@@ -40,7 +40,7 @@ import { AppNameService, type DeploymentDiscovery } from "./app-name";
 import { appNameRouter } from "./app-name-routes";
 import { readIdentityPolicyEdit } from "./identity-policy-source";
 import { IdentityPolicyService, identityPolicyRouter } from "./identity-policy";
-import { sendJson } from "./http";
+import { sendJson, sendLongJson } from "./http";
 import { STUDIO_PROTOCOL_VERSION, STUDIO_REQUEST_BYTES, STUDIO_RESTART_MESSAGE } from "../shared/protocol";
 import { readDatabaseDraft, readDatabasePlacementDraft } from "../shared/managed-database";
 import { DatabaseWorkbenchService, databaseConfigurationRevision } from "./database-workbench";
@@ -626,7 +626,7 @@ async function configureServer(
 
   api.get("/machine/docker", (request, response) => send(response, () => deploy.dockerStatus.read(request.query.force === "1")));
   api.use("/deploy", deployRouter(deploy));
-  api.post("/custom-resources/run", (request, response) => send(response, () => runLocalCustomResources(request.body, {
+  api.post("/custom-resources/run", (request, response) => sendLongJson(response, () => runLocalCustomResources(request.body, {
     snapshot: () => builder.current?.snapshot,
     localStatus: () => deploy.localStatus(true),
     runnerOrigin: local => deploy.local.invocationRunnerOrigin(local),

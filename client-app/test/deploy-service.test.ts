@@ -315,7 +315,7 @@ test("starting development needs Docker, starts the stack detached, then watches
   const expectedExports = Object.fromEntries(observedFiles.map(file => [file, createHash("sha256").update(readFileSync(file)).digest("hex")]));
   const startupCalls = readFileSync(`${dockerState}.calls.jsonl`, "utf8").split(/\r?\n/).filter(Boolean).slice(callsBeforeStart).map(line => JSON.parse(line));
   const composeStarts = startupCalls.filter(call => call.args[0] === "compose" && call.args[1] === "up");
-  assert.equal(composeStarts.length, 2, "startup first verifies PostgreSQL, then starts application services");
+  assert.equal(composeStarts.length, 1, "one Compose pass prepares PostgreSQL and starts the application services");
   for (const call of composeStarts) assert.deepEqual(call.files, expectedExports, "the current client environment, Compose settings and resource manifest exist before any Compose startup");
   const overview = (await get<DeployOverview>("/overview?force=1")).body;
   assert.equal(overview.local.startedBy, "studio");

@@ -164,22 +164,14 @@ async function closeObservation() {
  * left alone: it is what keeps the next build fast. Best effort: nothing here
  * stops the stack from starting.
  */
-function reclaimComposeImages(env) {
+function reclaimComposeImages(configuration, env) {
   const docker = (...args) => {
     const result = spawnSync(dockerCommand.file, [...dockerCommand.prefix, ...composeArguments(args)], { cwd: repositoryRoot, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     return result.status === 0 ? result.stdout : undefined;
   };
   const lines = (output) => (output ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  let project;
-  let services;
-  try {
-    const config = JSON.parse(docker("compose", "config", "--format", "json") ?? "null");
-    project = config?.name;
-    services = new Set(Object.keys(config?.services ?? {}));
-  } catch {
-    // `up` reports a configuration problem in its own words.
-  }
-  if (!project) return;
+  const project = configuration.name;
+  const services = new Set(Object.keys(configuration.services ?? {}));
   const ownImages = `label=com.docker.compose.project=${project}`;
 
   let removed = 0;
@@ -219,43 +211,47 @@ function reclaimComposeImages(env) {
 // migration, identity setup or orphan-cleanup operation.
 const env = { ...process.env, LOCAL_AWS_PROFILE: profile, COMPOSE_PROFILES: "", COMPOSE_PROJECT_NAME: composeProjectName(repositoryRoot) };
 
+function readDocker(...args) {
+  const result = spawnSync(dockerCommand.file, [...dockerCommand.prefix, ...composeArguments(args)], { cwd: repositoryRoot, env, encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  if (result.status !== 0) throw new Error("Local Compose project ownership could not be checked. Check Docker and exported development settings before starting local runtime.");
+  return result.stdout;
+}
+
+/** The effective Compose model. One startup resolves it once; only what Docker holds is read again. */
+function readComposeConfiguration() {
+  let configuration;
+  try { configuration = JSON.parse(readDocker("compose", "config", "--format", "json")); }
+  catch { throw new Error("Local Compose configuration could not be read. Export development settings and resolve Docker Compose errors before starting local runtime."); }
+  return configuration ?? {};
+}
+
 /** A project basename is not ownership: a second checkout can have the same
  * name. Inspect provenance before any source generation, image cleanup or up.
  */
-function assertProjectOwnership(resolveConfiguration = true) {
-  const read = (...args) => {
-    const result = spawnSync(dockerCommand.file, [...dockerCommand.prefix, ...composeArguments(args)], { cwd: repositoryRoot, env, encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-    if (result.status !== 0) throw new Error("Local Compose project ownership could not be checked. Check Docker and exported development settings before starting local runtime.");
-    return result.stdout;
-  };
-  let configuration;
-  if (resolveConfiguration) {
-    try { configuration = JSON.parse(read("compose", "config", "--format", "json")); }
-    catch { throw new Error("Local Compose configuration could not be read. Export development settings and resolve Docker Compose errors before starting local runtime."); }
-  }
+function assertProjectOwnership(configuration) {
   const project = composeProjectName(repositoryRoot, env);
-  if (resolveConfiguration && configuration?.name !== project) throw new Error("The effective Compose project differs from the app name. Export local settings again before starting runtime.");
-  const inventory = read("ps", "--all", "--filter", `label=com.docker.compose.project=${project}`, "--format", "{{json .}}");
+  if (configuration && configuration.name !== project) throw new Error("The effective Compose project differs from the app name. Export local settings again before starting runtime.");
+  const inventory = readDocker("ps", "--all", "--filter", `label=com.docker.compose.project=${project}`, "--format", "{{json .}}");
   let ids;
   try { ids = inventory.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line).ID); }
   catch { throw new Error("Local Compose container ownership could not be verified. Check Docker before starting local runtime."); }
   if (!ids.every(id => typeof id === "string" && /^[a-f0-9]{12,64}$/.test(id))) throw new Error("Local Compose container ownership could not be verified. Check Docker before starting local runtime.");
-  if (ids.length) assertComposeContainerOwnership(repositoryRoot, project, parseComposeOwnershipLabels(read("inspect", "--format", "{{json .Config.Labels}}", ...ids), ids.length));
+  if (ids.length) assertComposeContainerOwnership(repositoryRoot, project, parseComposeOwnershipLabels(readDocker("inspect", "--format", "{{json .Config.Labels}}", ...ids), ids.length));
   const postgresVolume = configuration?.services?.postgres?.volumes?.find(volume => volume?.type === "volume" && volume.target === "/var/lib/postgresql/data");
   const declared = postgresVolume && configuration?.volumes?.[postgresVolume.source];
   if (declared?.name) {
     const escaped = declared.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const existing = read("volume", "ls", "--filter", `name=^${escaped}$`, "--format", "{{.Name}}").split(/\r?\n/).filter(Boolean);
+    const existing = readDocker("volume", "ls", "--filter", `name=^${escaped}$`, "--format", "{{.Name}}").split(/\r?\n/).filter(Boolean);
     if (existing.includes(declared.name)) {
       let labels;
-      try { labels = JSON.parse(read("volume", "inspect", "--format", "{{json .Labels}}", declared.name)); }
+      try { labels = JSON.parse(readDocker("volume", "inspect", "--format", "{{json .Labels}}", declared.name)); }
       catch { throw new Error("Local PostgreSQL volume ownership could not be verified. Existing storage was left unchanged."); }
       assertComposeVolumeOwnership(project, postgresVolume.source, labels);
     }
   }
 }
 
-try { assertProjectOwnership(false); }
+try { assertProjectOwnership(); }
 catch (error) {
   console.error(`Error: ${error instanceof Error ? error.message : "Local Compose ownership could not be verified."}`);
   process.exit(1);
@@ -282,6 +278,7 @@ if (generation.status !== 0) {
 }
 // Include newly generated service identities in the optional diagnostics overlay.
 await refreshDevelopmentObservation({
+  generated: !skipGeneration,
   previousRunId: observation?.runtimeSessionId,
   prepare: () => { prepareObservation(env, true); return observation; },
   record: recordObservation,
@@ -291,7 +288,11 @@ await refreshDevelopmentObservation({
 
 // The generated include can be missing on a clean or interrupted checkout.
 // Resolve the full native graph only after its source generator can repair it.
-try { assertProjectOwnership(); }
+let configuration;
+try {
+  configuration = readComposeConfiguration();
+  assertProjectOwnership(configuration);
+}
 catch (error) {
   console.error(`Error: ${error instanceof Error ? error.message : "Local Compose ownership could not be verified."}`);
   recordObservation({ kind: "startup.failed", message: "Local Compose ownership could not be verified." });
@@ -300,14 +301,14 @@ catch (error) {
 }
 
 try {
-  reclaimComposeImages(env);
+  reclaimComposeImages(configuration, env);
 } catch (error) {
   console.warn(`Skipped development image cleanup: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 // Generation and image reconciliation take time. A second checkout may have
 // claimed the same project meanwhile; recheck at the actual Compose boundary.
-try { assertProjectOwnership(); }
+try { assertProjectOwnership(configuration); }
 catch (error) {
   console.error(`Error: ${error instanceof Error ? error.message : "Local Compose ownership could not be verified."}`);
   recordObservation({ kind: "startup.failed", message: "Local Compose ownership could not be verified." });

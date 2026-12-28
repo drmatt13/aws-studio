@@ -278,15 +278,19 @@ subnet terraces inside the VPC foundation.
 ### Custom Resource tests
 
 With Development source selected and the local runtime running, hover over a locally enabled
-Custom Resource Lambda to send that function a Create, Modify, or Delete event. Keyboard
+lifecycle Custom Resource Lambda to send that function a Create, Modify, or Delete event. Keyboard
 users can focus the resource in the map's entity list and tab into its preview.
 
-**Test Custom Resources** in the bottom-right controls lists the declared functions, including
+**Run Custom Resources** in the bottom-right controls lists the declared lifecycle functions, including
 ones that are disabled locally. Drag a row by its handle or use its up and down buttons to
 change the order. Studio remembers the order in this browser for the checkout. The batch
 buttons send the chosen event to each locally enabled function in the displayed order.
 Tag and search filters do not change the batch. The test shows each function's outcome and
 records failures in Development Logs.
+
+A [run-once function](../FRAMEWORK.md#custom-resource-lambdas) (`trigger: "manual"`) has a single
+**Run** button instead, in its hover card and in the panel's **Run once** section. One click runs it, with no
+confirmation; further clicks are ignored until that run finishes. The batch buttons never include run-once functions.
 
 ### Invoke a workflow
 
@@ -536,7 +540,8 @@ been removed; the renderer has one visual style.
    relationship and both enabled endpoints in that graph. Selecting a grouped arc opens
    a connection map with every original source, destination, label, environment and
    expandable evidence or input-resolution action. Any missing required input retains
-   its red X marker on the read connection; its inspector leads with the same error as its
+   its red X marker on the read connection, or a gray one on the CDK environment's supply
+   connection; its inspector leads with the same problem as its
    hover card, and each affected member row carries a red cross.
    Single connections travel linearly along the ground plane and lift in world Z.
    Parallel types fan slightly perpendicular to their projected span, so near-vertical
@@ -607,7 +612,8 @@ been removed; the renderer has one visual style.
      links to the routes they guard remain solid red, and structural links retain their
      category style.
 
-   A missing required input is red, with an X marker. Its separate permission connection
+   A missing required input is red, with an X marker. The CDK environment's own supply wire is
+   gray instead: it leads back to where the value can be set. Its separate permission connection
    keeps the source icon's colour and solid style.
    Declared, derived and source-discovered edges have equal strength in the same visual state.
    Hovers retain concise purpose details and an optional IAM action/helper note, without

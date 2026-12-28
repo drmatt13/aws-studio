@@ -12,6 +12,7 @@ import { CLIENT_ENVIRONMENT_ID, CLIENT_ENVIRONMENT_ISLAND, CDK_ENVIRONMENT_ISLAN
 import type { ModeModel, Snapshot } from "../shared/model";
 import { buildScene } from "../src/scene/build";
 import { searchScene } from "../src/scene/focus";
+import { connectionMark } from "../src/connections";
 
 let fixture: ReturnType<typeof createSnapshotFixture>;
 let builder: SnapshotBuilder;
@@ -101,6 +102,24 @@ test("mappings reuse renamed catalog identities and never expose authored input 
   const twice = withClientEnvironment(renamed);
   assert.equal(twice.resources.filter((resource) => resource.id === CLIENT_ENVIRONMENT_ID).length, 1);
   assert.equal(twice.edges.length, renamed.edges.length);
+});
+
+test("a mapping whose required input has no value is a missing connection into the client environment", () => {
+  const mappings = { VITE_PUBLIC_KEY: { kind: "input" as const, name: "resource:publicKey" }, VITE_REGION: { kind: "region" as const, stack: "CognitoStack" } };
+  const project = (mode: "dev" | "prod", status: "missing" | "configured" | "default" | "unknown") => {
+    const base = snapshot.models[mode];
+    return withClientEnvironment({ ...base, resources: [...base.resources, { id: "resource:publicKey", path: ["publicKey"], kind: "input" as const, fromEnv: "PUBLIC_KEY", required: true, absent: false,
+      inputState: status === "missing" ? "missing" as const : "supplied" as const,
+      inputRequirement: { resource: "resource:publicKey", name: "PUBLIC_KEY", mode, file: `cdk-app/.env.${mode}`, required: true, status, reasons: [] } }] }, { mappings });
+  };
+  const wire = (model: ModeModel, other: ModeModel) => buildScene(model, { layoutModels: [model, other] }).edges.find(edge => edge.from === "resource:publicKey" && edge.to === CLIENT_ENVIRONMENT_ID)!;
+  const dev = project("dev", "missing"), prod = project("prod", "configured");
+  const mapped = (model: ModeModel, from: string) => model.edges.find(edge => edge.relation === "maps" && edge.from === from)!;
+  assert.equal(mapped(dev, "resource:publicKey").inputRequirement?.status, "missing");
+  assert.equal(mapped(dev, "resource:cognito").inputRequirement, undefined, "a stack output has no input requirement");
+  assert.equal(connectionMark(wire(dev, prod)), "error", "the map marks the wire as an error");
+  assert.equal(connectionMark(wire(prod, dev)), undefined, "the other environment's missing value is not an error here");
+  for (const status of ["configured", "default", "unknown"] as const) assert.equal(mapped(project("dev", status), "resource:publicKey").inputRequirement, undefined, `${status} is not an error`);
 });
 
 test("draft previews resolve the new source immediately and distinguish missing, empty and omitted fields", () => {

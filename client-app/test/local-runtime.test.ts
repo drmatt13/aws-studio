@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { buildOperation, managedSpec, type OperationContext } from "../server/deploy/registry";
 import type { JobSpec, StepContext } from "../server/deploy/jobs";
-import type { OperationRequest } from "../shared/deploy";
+import type { JobView, OperationRequest } from "../shared/deploy";
 import { Tools } from "../server/deploy/process";
 import { LocalEnvironment } from "../server/deploy/local";
 import { DeployService } from "../server/deploy/service";
@@ -30,19 +30,22 @@ function fixture() {
   let recorded: any;
   let configuredProject = "runtime-fixture";
   const managed: string[] = [];
+  const held = new Set<string>();
+  const cancelled: string[] = [];
+  let containers: unknown[] = [];
   const changes: [string | undefined, string | undefined][] = [];
   const context = {
     root, env, tools: new Tools(path.resolve(__dirname, "../.."), env), exportDirectory: root, managed: {},
-    startManaged: (kind: string) => { managed.push(kind); },
+    startManaged: (kind: string) => { if (!held.has(kind)) managed.push(kind); held.add(kind); return { id: kind, kind, status: "running" }; },
     changed: (profile: string | undefined, deployment: string | undefined) => { changes.push([profile, deployment]); },
     profiles: async () => [{ name: "developer", kind: "static" }], targets: () => [target],
     probeDocker: async () => docker,
-    jobs: { holder: () => undefined },
+    jobs: { holder: (lock: string) => held.has(lock) ? { id: lock } : undefined, cancel: (id: string) => { cancelled.push(id); held.delete(id); } },
     observer: { status: async (profile: string, name: string, region: string, force: boolean) => {
       observed++; assert.deepEqual([profile, name, region, force], ["developer", "example-dev", "us-east-1", true]);
       return { ok: true, value: status };
     } },
-    local: { get project() { return record?.project ?? configuredProject; }, get configuredProject() { return configuredProject; }, exported: () => exported, services: async () => active ? [{ name: "api", state: "running", oneShot: false }] : [],
+    local: { get project() { return record?.project ?? configuredProject; }, get configuredProject() { return configuredProject; }, exported: () => exported, services: async () => active ? [{ name: "api", state: "running", oneShot: false }] : containers,
       activeContainers: async () => active ? [{ id: "api", state: "running" }] : [],
       activeCompute: async () => active ? [{ id: "api", state: "running" }] : [],
       runRecord: () => record, writeRunRecord: (value: any) => { recorded = value; record = { ...value, project: configuredProject }; }, clearRunRecord: () => { record = undefined; },
@@ -51,7 +54,7 @@ function fixture() {
       waitUntilReady: async () => {} },
   } as unknown as OperationContext;
   return { root, context, status, exported, target, setActive: (value: boolean, binding?: unknown) => { active = value; record = binding; }, setDocker: (value: unknown) => { docker = value; },
-    managed, changes, observed: () => observed, recorded: () => recorded, binding: () => record, setProject: (name: string) => { configuredProject = name; }, dispose: () => rmSync(root, { recursive: true, force: true }) };
+    managed, held, cancelled, setContainers: (value: unknown[]) => { containers = value; }, changes, observed: () => observed, recorded: () => recorded, binding: () => record, setProject: (name: string) => { configuredProject = name; }, dispose: () => rmSync(root, { recursive: true, force: true }) };
 }
 const prepare = (f: ReturnType<typeof fixture>, params: OperationRequest["params"] = destination) => buildOperation(f.context, { kind: "local-start", params });
 const verify = (spec: JobSpec) => spec.steps[0]!.run!(step);
@@ -67,18 +70,100 @@ test("local startup validates fresh exact development destination before exports
     const generation = await spec.steps[2]!.command!(step);
     assert.equal(spec.steps[2]!.label, "Generate source projections");
     assert.deepEqual(generation.args, [projectCliEntry(f.context.tools.root), "framework:generate"]);
+    assert.equal(f.recorded(), undefined);
     await spec.steps[3]!.run!(step);
-    assert.deepEqual({ ...f.recorded(), startedAt: "captured" }, { profile: "developer", deployment: "example-dev", account, region: "us-east-1", startedAt: "captured" });
+    assert.deepEqual({ ...f.recorded(), startedAt: "captured" }, { profile: "developer", deployment: "example-dev", account, region: "us-east-1", startedAt: "captured" }, "the destination is recorded before any container starts");
     const command = await spec.steps[3]!.command!(step);
     assert.equal(command.env.COMPOSE_PROFILES, "", "compute startup never opts into data or identity setup profiles");
-    assert.equal(spec.steps[3]!.label, "Prepare local database");
-    assert.deepEqual(command.args, [projectCliEntry(f.context.tools.root), "dev", "--prepare-database", "--skip-generation", "--profile", "developer"]);
-    const application = await spec.steps[4]!.command!(step);
-    await spec.steps[4]!.run!(step);
-    assert.deepEqual(f.managed, ["local-logs"], "follow output before application containers start");
-    assert.deepEqual(application.args, [projectCliEntry(f.context.tools.root), "dev", "--detach", "--skip-generation", "--profile", "developer"]);
-    assert.equal(application.env.COMPOSE_PROFILES, "");
+    assert.equal(spec.steps[3]!.label, "Start local application containers");
+    assert.deepEqual(command.args, [projectCliEntry(f.context.tools.root), "dev", "--detach", "--skip-generation", "--profile", "developer"]);
   } finally { f.dispose(); }
+});
+
+test("stopping says what happens to the local database, from the project's own storage setting", async () => {
+  const stopped = async (postgres?: string) => {
+    const f = fixture(); try {
+      if (postgres) writeFileSync(path.join(f.root, "docker-compose.yml"), `services:\n  postgres: ${postgres}\n`);
+      f.setActive(true);
+      Object.assign(f.context, { run: async () => ({ code: 0, stdout: "", stderr: "" }) });
+      let summary = "";
+      const spec = await buildOperation(f.context, { kind: "local-stop", params: {} });
+      await spec.steps[1]!.run!({ ...step, setSummary: (text: string) => { summary = text; } } as unknown as StepContext);
+      return summary;
+    } finally { f.dispose(); }
+  };
+  assert.equal(await stopped("{ image: postgres, tmpfs: [/var/lib/postgresql/data] }"),
+    "Development is stopped. The local database is in memory, so the next start begins with an empty one.");
+  assert.equal(await stopped("{ image: postgres, volumes: ['data:/var/lib/postgresql/data'] }"), "Development is stopped.");
+  assert.equal(await stopped(), "Development is stopped.");
+});
+
+test("one Compose pass prepares the database and starts the application, because every service already waits for the database", async () => {
+  const f = fixture(); try {
+    const spec = await prepare(f);
+    const commands = [];
+    for (const entry of spec.steps) if (entry.command) commands.push((await entry.command(step)).args.slice(1).join(" "));
+    assert.deepEqual(commands.filter(command => command.startsWith("dev")), ["dev --detach --skip-generation --profile developer"]);
+  } finally { f.dispose(); }
+});
+
+test("the web client warms up while containers start, and the watcher joins once they exist", async () => {
+  const f = fixture(); try {
+    f.setContainers([{ name: "api", state: "exited", oneShot: false }]);
+    const spec = await prepare(f);
+    await verify(spec);
+    await spec.steps[1]!.run!(step); await spec.steps[2]!.run!(step);
+    assert.deepEqual(f.managed, [], "nothing runs on settings or sources that are still being written");
+    await spec.steps[3]!.run!(step);
+    assert.deepEqual([...f.managed].sort(), ["local-client", "local-logs"]);
+    await spec.steps[4]!.run!(step);
+    assert.deepEqual([...f.managed].sort(), ["local-client", "local-logs", "local-watch"], "each process starts once");
+    spec.onSettled!({ status: "succeeded" } as JobView);
+    assert.deepEqual(f.cancelled, []);
+  } finally { f.dispose(); }
+});
+
+test("a checkout with no container yet follows logs as soon as containers exist", async () => {
+  // Docker's follower exits at once when the project has no container at all.
+  const f = fixture(); try {
+    const spec = await prepare(f);
+    await verify(spec);
+    await spec.steps[3]!.run!(step);
+    assert.deepEqual(f.managed, ["local-client"]);
+    await spec.steps[4]!.run!(step);
+    assert.deepEqual([...f.managed].sort(), ["local-client", "local-logs", "local-watch"]);
+  } finally { f.dispose(); }
+});
+
+test("a start that fails before its containers run leaves no web client behind", async () => {
+  for (const status of ["failed", "cancelled"] as const) {
+    const f = fixture(); try {
+      const spec = await prepare(f);
+      await verify(spec);
+      await spec.steps[3]!.run!(step);
+      spec.onSettled!({ status } as JobView);
+      assert.deepEqual(f.cancelled, ["local-client"], status);
+    } finally { f.dispose(); }
+  }
+});
+
+test("a failed restart keeps a web client that was already serving, and a late failure keeps the new one", async () => {
+  const serving = fixture(); try {
+    const spec = await prepare(serving);
+    await verify(spec);
+    serving.held.add("local-client");
+    await spec.steps[3]!.run!(step);
+    spec.onSettled!({ status: "failed" } as JobView);
+    assert.deepEqual(serving.cancelled, []);
+  } finally { serving.dispose(); }
+  const late = fixture(); try {
+    const spec = await prepare(late);
+    await verify(spec);
+    await spec.steps[3]!.run!(step);
+    await spec.steps[4]!.run!(step);
+    spec.onSettled!({ status: "failed" } as JobView);
+    assert.deepEqual(late.cancelled, [], "running containers keep their client, which readiness then reports");
+  } finally { late.dispose(); }
 });
 
 test("container logs use a fixed project-scoped read-only follower without AWS credentials or maintenance profiles", async () => {

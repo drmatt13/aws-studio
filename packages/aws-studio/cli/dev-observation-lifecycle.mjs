@@ -1,5 +1,7 @@
 /** Rotate only the diagnostic pipe when preparation changes the owned runtime identity. */
 export async function refreshDevelopmentObservation(options) {
+  // Without generation nothing can have changed since the overlay was prepared.
+  if (options.generated === false) return false;
   const next = await options.prepare();
   if (!next?.enabled) {
     if (options.previousRunId) await options.close();

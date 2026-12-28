@@ -13,7 +13,7 @@ import type { ConnectionGroup } from "../connections";
 import type { Mode } from "../../shared/model";
 import { useStudio } from "../studio";
 import { EnvironmentPills } from "./DeploymentBadge";
-import { ConnectionDetails, ConnectionEndpoints } from "./InputRequirement";
+import { ConnectionDetails, ConnectionEndpoints, RequirementActions } from "./InputRequirement";
 import { DATABASE_SETTING_INPUTS, type DatabaseSettings } from "aws-studio/config/database";
 import { DatabaseSettingResolution, DatabaseSettingsTargetPicker } from "./DatabaseSettingsPreview";
 import {
@@ -35,6 +35,12 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
   // A CDK environment file's rows all share the header's pair.
   const rowPills = !suppliedByEnvironmentFile(connection, index);
   const databaseSetting = connection.edge.relation === "databaseSetting";
+  // One missing value is one fix, so its two actions sit under the notice; more stay with their rows.
+  const unset = new Map(connection.members.flatMap(({ models }) => {
+    const requirement = models[model.mode]?.inputRequirement;
+    return requirement?.status === "missing" ? [[requirement.resource, requirement] as const] : [];
+  }));
+  const [only] = unset.size === 1 ? unset.values() : [];
   return (
     <>
       <header className={inspectorHeaderClasses} data-slot="connection-header">
@@ -44,6 +50,7 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
         <h2 className={inspectorTitleClasses}>{presentation.title}</h2>
         <ConnectionEndpoints from={connection.from} to={connection.to} />
         <IssueNotice issues={connectionIssues(connection, model.mode, index)} />
+        {only ? <div className="mt-3"><RequirementActions requirement={only} input={index.resources.get(only.resource)} /></div> : null}
       </header>
       <section className={inspectorSectionClasses} aria-label="Connection details">
         {databaseSetting ? <DatabaseSettingsTargetPicker /> : null}
@@ -121,6 +128,8 @@ export function ConnectionMap({ connection }: { readonly connection: ConnectionG
                         except={{ from: connection.from, to: connection.to }}
                       />
                       <ConnectionDetails compact edge={version.edge}
+                        // The header has just said this about the only member.
+                        issue={members.length > 1 || (!!version.mode && version.mode !== model.mode)}
                         onlyIn={version.mode || databaseSetting ? undefined : onlyIn}
                         contextMode={version.mode ?? (databaseSetting ? "prod" : undefined)} />
                     </div>

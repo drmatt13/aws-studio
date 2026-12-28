@@ -10,7 +10,7 @@
   "studioCompatibility": {
     "minimumStudio": "1.0.0",
     "protocol": 1,
-    "capabilities": ["http-get-with-head", "application-api-gateways", "api-gateway-lifecycle", "application-database", "production-database-review", "database-production-policy", "custom-resource-lambdas"]
+    "capabilities": ["http-get-with-head", "application-api-gateways", "api-gateway-lifecycle", "application-database", "production-database-review", "database-production-policy", "custom-resource-lambdas", "custom-resource-run-once"]
   },
   "exports": {
     "./cli": "./cli/aws-studio.cjs",
@@ -58,6 +58,7 @@
     "./config/resources": "./src/config/resources.ts",
     "./local/lambda-observation": "./src/local/lambda-observation.ts",
     "./local/lambda-child": "./src/local/lambda-child.ts",
+    "./local/long-json-response": "./src/local/long-json-response.ts",
     "./compose-services": "./scripts/compose-services.ts",
     "./runtime/descriptor": "./src/runtime/descriptor.ts",
     "./runtime/context": "./src/runtime/context.ts",

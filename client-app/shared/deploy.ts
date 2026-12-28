@@ -174,8 +174,8 @@ export interface ManagedProcessView {
 export interface LocalRunView {
   /**
    * Running application compute in this checkout's Compose and invocation-runner
-   * containers. Database infrastructure that Docker revives by restart policy
-   * (postgres, pgadmin) is not a session: after a Docker restart it can be the
+   * containers. Database infrastructure (postgres, pgadmin) is not a session:
+   * after a Docker restart, the Postgres its restart policy revived can be the
    * only thing running while the runtime is off.
    */
   readonly activeContainerCount?: number;
@@ -197,6 +197,10 @@ export interface LocalRunView {
     readonly waiting?: "compute" | "support";
     /** A blocked runtime that one restart (rebuild and reverify) resolves. */
     readonly remedy?: "restart";
+    /** Everything running is healthy; only source or settings changed after it started. */
+    readonly outdated?: true;
+    /** Usually clears within seconds: a container restarting, or a check Docker did not answer. */
+    readonly transient?: true;
   };
   readonly project: string;
   readonly docker: DockerView;

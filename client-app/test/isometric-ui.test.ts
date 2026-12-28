@@ -25,7 +25,7 @@ import { project } from "../src/scene/iso";
 import { insidePolygon, pickEntity, pickIsland } from "../src/scene/picking";
 import { islandDrawOrder, islandSlabs } from "../src/scene/slabs";
 import { connectionHoverEase, EDGE_HOVER_DURATION, offLens } from "../src/scene/connections";
-import { missingConnectionInput } from "../src/connections";
+import { connectionMark, missingConnectionInput } from "../src/connections";
 import { CDK_ENVIRONMENT_ID } from "../shared/deployment-inputs";
 import { gatewaysOf } from "../shared/gateways";
 import { connectionDescriptionId } from "../shared/descriptions";
@@ -1121,7 +1121,7 @@ test("gateways and endpoints use pointer cursors and open their inspectors from 
   assert.equal(canvas.style.cursor, "grab");
 });
 
-test("missing required connections paint red X markers and clicking the marker selects its guidance", async () => {
+test("values the CDK environment does not supply paint gray X markers and clicking the marker selects its guidance", async () => {
   const original = response;
   const edge = response.snapshot.models.dev.edges.find((edge) => edge.relation === "supplies" && edge.from === "envfile:dev")!;
   assert.ok(edge);
@@ -1132,7 +1132,8 @@ test("missing required connections paint red X markers and clicking the marker s
     await mount();
     ui.fireEvent.click(ui.screen.getByRole("button", { name: "Fit the whole application" })); await draw();
     ui.fireEvent.click(ui.screen.getByRole("button", { name: "Environment and secrets" })); await draw();
-    assert.ok(strokes.includes("#ff5f6d"), "the actual renderer strokes the error marker in red");
+    assert.ok(strokes.includes(MAP_LOOK.dark.wire.marker.stroke.unset), "the actual renderer strokes the supply marker in gray");
+    assert.ok(!strokes.includes(ISSUE_COLOR.error), "nothing but the supply is missing, so no marker is red");
     const scene = buildScene(model, { layoutModels: Object.values(response.snapshot.models), resourceAvailability: catalogAvailability(response.snapshot.models), conditions: Object.fromEntries(Object.entries(response.snapshot.source.catalog).map(([id, facts]) => [id, facts.condition])) });
     // The supplied input may stand in its group, so the marker sits on the drawn connection that carries it.
     const drawn = scene.edges.find((connection) => connection.members.some((member) => member.edge.id === edge.id))!;
@@ -2345,7 +2346,7 @@ test("every connection shares opacity and thickness across provenance, relations
       renderer.setScene(scene);
       const outside = offLens(edge, nodes.get(edge.from), nodes.get(edge.to));
       const missing = missingConnectionInput(edge);
-      const color = missing && edge.category === "inputs" ? ISSUE_COLOR.error : edge.style.color;
+      const color = missing && edge.category === "inputs" ? MAP_LOOK.dark.wire.marker.stroke[connectionMark(edge)!] : edge.style.color;
       const prefix = `rgba(${hexRgb(color).join(", ")}, `;
       for (const zoom of [0.2, 1]) {
         const state: RenderState = { camera: { ...connectionMidpoint(scene.routes[edge.id]!.points), zoom },

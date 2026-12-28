@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { after, before, test } from "node:test";
 import { OperationsClient } from "../server/operations/client";
 import { startCoordinator } from "../server/operations/coordinator";
-import { privateEndpoint } from "../server/operations/ipc";
+import { callIpc, privateEndpoint, type CoordinatorInfo } from "../server/operations/ipc";
 import type { CommandSpec, Runner } from "../server/deploy/process";
 import type { DeployServiceOptions } from "../server/deploy/service";
 import type { LocalProcessKind } from "../shared/operations";
@@ -40,7 +40,7 @@ async function unusedPort(): Promise<number> {
 }
 
 /** Real IPC and real supervised child processes; Docker/AWS are never invoked. */
-async function fixture(options: { readonly staleJobs?: boolean; readonly warming?: boolean; readonly controlledWatchExit?: boolean; readonly missingExports?: boolean; readonly dockerRestarted?: boolean; readonly warmupLimitMs?: number; readonly exitingLogs?: boolean } = {}) {
+async function fixture(options: { readonly staleJobs?: boolean; readonly warming?: boolean; readonly controlledWatchExit?: boolean; readonly missingExports?: boolean; readonly dockerRestarted?: boolean; readonly warmupLimitMs?: number; readonly exitingLogs?: boolean; readonly worker?: boolean; readonly sources?: () => readonly string[] } = {}) {
   const project = JSON.parse(readFileSync(path.join(root, "cdk-app", "cdk.json"), "utf8")).context?.["framework:app"];
   assert.ok(typeof project === "string" && project, "The prepared project must author its Compose name.");
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-runtime-host-")));
@@ -75,6 +75,10 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
   let failStop = false;
   let stopGate: Promise<void> | undefined, releaseStop = () => {};
   let exitDuringObservation: OperationsClient | undefined;
+  /** Containers as they were when the held read asked, delivered only once released. */
+  let observationGate: { readonly held: () => void; readonly released: Promise<void> } | undefined, releaseObservation = () => {};
+  /** Compute as Docker reports it while a container restarts, and how often it could not answer. */
+  let exited = false, unreadable = 0;
   const commands: string[][] = [];
   const container = { id: "a123456789ab", createdAt: "2099-01-01T00:00:00.000Z", volume: "retained-fixture-volume" };
   const run: Runner = async command => {
@@ -86,12 +90,16 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
     if (args[0] === "desktop") return { code: 1, stdout: "", stderr: "No desktop" };
     if (args.includes("watch") && args.includes("--help")) return ok("--no-up\n");
     if (args[0] === "compose" && args.includes("version")) return ok("5.0.0\n");
-    if (args[0] === "compose" && args.includes("config")) return ok(JSON.stringify({ services: { api: {} } }));
+    if (args[0] === "compose" && args.includes("config")) return ok(JSON.stringify({ services: { api: {}, ...(options.worker ? { worker: {} } : {}) } }));
     if (args[0] === "ps") {
       if (!args.some(arg => arg === `label=com.docker.compose.project=${project}`)) return ok();
+      if (unreadable > 0) { unreadable--; return { code: 1, stdout: "", stderr: "error during connect" }; }
       const row = (ID: string, name: string, State: string, Status: string) => JSON.stringify({ ID, Names: `${project}-${name}-1`, State, Status, Labels: `com.docker.compose.service=${name}` });
-      return ok([row(container.id, "api", active ? "running" : "exited", active ? warming ? "Up 1 second (health: starting)" : "Up 1 hour (healthy)" : dockerRestarted ? "Exited (255) 3 minutes ago" : "Exited (0)"),
+      const observed = ok([row(container.id, "api", active ? "running" : "exited", active ? warming ? "Up 1 second (health: starting)" : "Up 1 hour (healthy)" : dockerRestarted ? "Exited (255) 3 minutes ago" : "Exited (0)"),
+        ...(exited ? [row("d123456789ab", "worker", "exited", "Exited (143) 1 second ago")] : options.worker ? [row("d123456789ab", "worker", "running", "Up 1 hour")] : []),
         ...(dockerRestarted ? [row("b123456789ab", "postgres", "running", "Up 3 minutes (healthy)"), row("c123456789ab", "pgadmin", "running", "Up 3 minutes")] : [])].join("\n"));
+      if (observationGate) { const gate = observationGate; observationGate = undefined; gate.held(); await gate.released; }
+      return observed;
     }
     if (args[0] === "inspect" && args.includes("{{json .Config.Labels}}")) return ok(args.slice(args.indexOf("{{json .Config.Labels}}") + 1).map(() => JSON.stringify({
       "com.docker.compose.project": project, "com.docker.compose.project.working_dir": root,
@@ -120,7 +128,7 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
     file: process.execPath, args: ["-e", program, kind, pidLog, String(port), options.controlledWatchExit ? watchExitFile : "", options.exitingLogs ? "1" : "0"], cwd: directory, env: environment, display: `runtime fixture ${kind}`,
   })]));
   const runtime: DeployServiceOptions = { env, run, managed };
-  let coordinator = await startCoordinator(root, state, { runtime });
+  let coordinator = await startCoordinator(root, state, { runtime, sources: options.sources });
   const clients: OperationsClient[] = [];
   const client = () => { const observer = new OperationsClient(root, state, env); clients.push(observer); return observer; };
   const processes = () => existsSync(pidLog) ? readFileSync(pidLog, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as { kind: LocalProcessKind; pid: number }) : [];
@@ -133,6 +141,14 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
     dockerRestart() { active = false; dockerRestarted = true; },
     holdStop() { stopGate = new Promise<void>(resolve => { releaseStop = resolve; }); },
     releaseStop() { releaseStop(); },
+    /** The next container listing is taken now but answered only after `releaseObservation`. */
+    holdObservation() {
+      return new Promise<void>(held => { observationGate = { held, released: new Promise<void>(resolve => { releaseObservation = resolve; }) }; });
+    },
+    releaseObservation() { releaseObservation(); },
+    /** `compose watch` restarts a service: its container is briefly exited. */
+    exitWorker(value: boolean) { exited = value; },
+    failObservations(count: number) { unreadable = count; },
     finishWarming() { warming = false; },
     exitWatcherDuringObservation(observer: OperationsClient) { exitDuringObservation = observer; },
     async dispose() {
@@ -143,6 +159,22 @@ async function fixture(options: { readonly staleJobs?: boolean; readonly warming
     },
   };
 }
+
+test("a running local runtime keeps its host after Studio's code changed, until it is off", { timeout: 45_000 }, async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "studio-host-source-")), source = path.join(directory, "host.ts");
+  writeFileSync(source, "export const version = 1;\n");
+  const f = await fixture({ sources: () => [source] });
+  const refresh = () => callIpc<CoordinatorInfo>(privateEndpoint(root, f.state).socket, "/ping?refresh=1", undefined, 5000);
+  try {
+    const observer = f.client();
+    await eventually(() => f.managedJobs(observer), jobs => jobs.length === 3);
+    writeFileSync(source, "export const version = 2; // edited\n");
+    assert.equal((await refresh()).retiring, undefined, "its watcher and web client must not be interrupted");
+    const stop = await observer.localPerform({ kind: "local-stop", params: {} });
+    await eventually(() => observer.list(), jobs => jobs.some(job => job.id === stop.id && job.status === "succeeded"));
+    assert.equal((await refresh()).retiring, true);
+  } finally { await f.dispose(); rmSync(directory, { recursive: true, force: true }); }
+});
 
 test("a recloned checkout with surviving compute needs attention without a failed automatic recovery, and can be stopped", { timeout: 45_000 }, async () => {
   const f = await fixture({ missingExports: true });
@@ -425,6 +457,57 @@ test("every tab sees the same stopping, then off, however it opened", { timeout:
     f.releaseStop();
     for (const tab of [first, second, opened]) assert.equal((await eventually(() => tab.localStatus(true), value => value.lifecycle === "off")).operation, undefined);
   } finally { f.releaseStop(); await f.dispose(); }
+});
+
+test("a check begun before a stop finished never turns the switch back on", { timeout: 45_000 }, async () => {
+  const f = await fixture();
+  try {
+    const tab = f.client(), other = f.client();
+    await eventually(() => tab.localStatus(), value => value.lifecycle === "running");
+    const held = f.holdObservation();
+    const background = other.localStatus();
+    await held;
+    const stop = await tab.localPerform({ kind: "local-stop", params: {} });
+    await eventually(() => tab.list(), jobs => jobs.find(job => job.id === stop.id)?.status === "succeeded");
+    const after = tab.localStatus();
+    await delay(50);
+    f.releaseObservation();
+    assert.equal((await after).lifecycle, "off", "the read asked after the stop finished");
+    assert.equal((await background).lifecycle, "off", "the overtaken read reports the present, not the containers it saw before the stop");
+  } finally { f.releaseObservation(); await f.dispose(); }
+});
+
+test("one unanswered Docker check is retried before anything is reported unavailable", { timeout: 45_000 }, async () => {
+  const f = await fixture();
+  try {
+    const tab = f.client();
+    await eventually(() => tab.localStatus(), value => value.lifecycle === "running");
+    f.failObservations(1);
+    const view = await tab.localStatus();
+    assert.equal(view.lifecycle, "running"); assert.equal(view.observationProblem, undefined);
+    f.failObservations(1000);
+    const lost = await tab.localStatus();
+    assert.match(lost.observationProblem!, /Could not read this checkout's local containers/, "a lasting failure is still reported");
+    assert.equal(lost.lifecycle, undefined);
+  } finally { await f.dispose(); }
+});
+
+test("a container restarting after a source change is starting; only one that stays down needs attention", { timeout: 45_000 }, async () => {
+  const f = await fixture({ worker: true });
+  try {
+    const tab = f.client();
+    await eventually(() => tab.localStatus(), value => value.lifecycle === "running");
+    f.exitWorker(true);
+    const restarting = await tab.localStatus();
+    assert.equal(restarting.lifecycle, "starting"); assert.equal(restarting.recovery, undefined);
+    f.exitWorker(false);
+    assert.equal((await tab.localStatus()).lifecycle, "running");
+    f.exitWorker(true);
+    const from = Date.now();
+    const down = await eventually(() => tab.localStatus(), value => value.lifecycle === "attention");
+    assert.ok(Date.now() - from < 10_000);
+    assert.match(down.readiness!.message, /Needs attention: worker/);
+  } finally { await f.dispose(); }
 });
 
 test("a reopened tab or second window reads a running session as running without a start", { timeout: 45_000 }, async () => {

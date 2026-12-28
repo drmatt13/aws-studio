@@ -6,7 +6,7 @@ import { resourceIcon } from "./icons";
 import { ROLE_LABEL, titleOf, type ModelIndex } from "./lookup";
 import type { Availability } from "./deployment";
 import { nameList } from "./input-groups";
-import { deploymentReadinessIssues, requirementIssue, type EntityIssue } from "./issues";
+import { deploymentReadinessIssues, requirementIssue, supplyDestination, supplyRemedy, type EntityIssue, type IssueSeverity } from "./issues";
 import { databaseSettingOptions } from "./database-settings-presentation";
 
 /** The line a relationship carries when no value or default supplies its required input. */
@@ -197,8 +197,8 @@ export function presentConnection(connection: ConnectionGroup, mode: Mode, index
 export interface ConnectionHoverDetail {
   readonly text: string;
   readonly kind: "detail" | "permission";
-  /** A problem the reader must fix: red, and placed above the member list. */
-  readonly tone?: "error";
+  /** Red for what is wrong, yellow for what to do about it; both sit above the member list. */
+  readonly tone?: IssueSeverity;
   readonly modes?: readonly Mode[];
 }
 
@@ -342,9 +342,26 @@ export function presentConnectionHover(connection: ConnectionGroup, indexes: Hov
     availability: connection.availability,
     aggregated: !single,
     rows: rows.map(row => ({ ...row, details: row.details.filter(detail => !sharedKeys.has(detailKey(detail))) })),
-    details: single ? details : details.map(detail => SHARED_DETAILS[detail.text] ? { ...detail, text: SHARED_DETAILS[detail.text]!(family.singular) } : detail),
+    details: [...(single ? details : details.map(detail => SHARED_DETAILS[detail.text] ? { ...detail, text: SHARED_DETAILS[detail.text]!(family.singular) } : detail)), ...missingValueRemedy(connection, indexes, details.some(detail => detail.text === REQUIRED_MISSING))],
     ...(suppliedByEnvironmentFile(connection, indexes[primaryMode]) ? { environmentFile: true } : {}),
   };
+}
+
+/**
+ * Where a missing value can be set, stated once however many members lack one. `shared` means the
+ * card has just said that every member does; otherwise only the affected rows say it.
+ */
+function missingValueRemedy(connection: ConnectionGroup, indexes: HoverIndexes, shared: boolean): readonly ConnectionHoverDetail[] {
+  const held = HOVER_MODES.filter(mode => connection.members.some(member => member.models[mode]));
+  const unset = held.flatMap(mode => connection.members.flatMap(({ models }) => {
+    const requirement = models[mode]?.inputRequirement;
+    return requirement?.status === "missing" ? [{ mode, id: requirement.resource, input: indexes[mode].resources.get(requirement.resource) }] : [];
+  }));
+  if (!unset.length) return [];
+  const modes = held.filter(mode => unset.some(item => item.mode === mode));
+  const inputs = [...new Map(unset.map(({ id, input }) => [id, input])).values()], one = inputs.length === 1;
+  return [{ text: `Set ${shared ? (one ? "it" : "them") : `the missing ${one ? "value" : "values"}`} in the CDK environment file or on ${one ? "the" : "each"} ${supplyDestination(inputs)}.`,
+    kind: "detail", tone: "warning", ...(modes.length === held.length ? {} : { modes }) }];
 }
 
 /**
@@ -378,15 +395,13 @@ export function connectionIssues(connection: ConnectionGroup, mode: Mode, index:
   const readiness = deploymentReadinessIssues(members.flatMap(edge => edge.readinessIssues ?? []));
   if (!missing.length) return readiness;
   if (members.length === 1) {
-    const issue = requirementIssue(missing[0]!.inputRequirement);
+    const issue = requirementIssue(missing[0]!.inputRequirement, index.resources.get(missing[0]!.inputRequirement!.resource));
     return issue ? [...readiness, issue] : readiness;
   }
   const one = missing.length === 1;
   const files = [...new Set(missing.map(edge => edge.inputRequirement!.file))];
-  const defaults = missing.some(edge => {
-    const input = index.resources.get(edge.to);
-    return !input?.frameworkInput || input.inputChoices?.fallback;
-  });
+  // The requirement names its input: a client mapping leaves the input, every other link enters it.
+  const inputs = [...new Set(missing.map(edge => edge.inputRequirement!.resource))].map(id => index.resources.get(id));
   return [...readiness, {
     severity: "error",
     badge: "error",
@@ -394,8 +409,8 @@ export function connectionIssues(connection: ConnectionGroup, mode: Mode, index:
     details: [
       missing.length === members.length ? SHARED_DETAILS[REQUIRED_MISSING]!(familyOf(members[0]!).singular)
         : `${nameList(missing.map(edge => presentRelationship(edge, index).value), 6)} ${one ? "is missing its required value" : "are missing their required values"}.`,
-      `Set ${one ? "a non-blank value" : "non-blank values"} in ${files.join(" and ")}${defaults ? `, or define ${one ? "a default on the parameter" : "defaults on the parameters"}` : ""}.`,
     ],
+    remedy: supplyRemedy(inputs, files),
   }];
 }
 

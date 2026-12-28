@@ -21,14 +21,16 @@ import {
   TASK_SOURCE_ROOT,
   defaultComputeDirectory,
 } from "./conventions";
-import { validateCustomResourceProductionHooks, type CustomResourceProductionHooks } from "./custom-resources";
+import { validateCustomResourceProductionHooks, validateCustomResourceTrigger, type CustomResourceProductionHooks, type CustomResourceTrigger } from "./custom-resources";
 export {
   CUSTOM_RESOURCE_HOOK_FIELDS,
   CUSTOM_RESOURCE_OPERATIONS,
   CUSTOM_RESOURCE_OUTPUT_PREFIX,
+  CUSTOM_RESOURCE_TRIGGERS,
   type CustomResourceEvent,
   type CustomResourceOperation,
   type CustomResourceProductionHooks,
+  type CustomResourceTrigger,
 } from "./custom-resources";
 import { isDeploySettingEnabled, assertDeploySetting, deployKey, deployFits, DEV_GRAPH_ROLES } from "./deploy";
 import {
@@ -583,12 +585,19 @@ export interface EventLambdaTargetDefinition<Catalog = AnyResourceCatalog>
   readonly onFailure?: EventFailureDestination;
 }
 
-/** A Lambda invoked by the production deployment lifecycle or a local manual test. */
+/** A Lambda run by the deployment lifecycle, or once on request from Studio. */
 export interface CustomResourceLambdaTargetDefinition<Catalog = AnyResourceCatalog>
   extends LambdaTargetDefinition, TargetEnvironment<Catalog> {
   readonly directory?: SuggestedLambdaDirectory;
   readonly deploy?: DeploySetting;
   readonly cloud?: EventCloudSettings<Catalog>;
+  /**
+   * `"manual"` functions run once when you choose Run in Studio, and never as part of a
+   * lifecycle test or deployment. They need `deploy: "local-only"`.
+   *
+   * @default "lifecycle"
+   */
+  readonly trigger?: CustomResourceTrigger;
   readonly productionHooks?: CustomResourceProductionHooks;
 }
 
@@ -2903,6 +2912,8 @@ export interface NormalizedTargetBase extends ResolvedTargetSettings {
   readonly reference: TargetReference;
   readonly role: TargetRole;
   readonly section?: LambdaSection;
+  /** Present only on a Custom Resource Lambda that runs once on request. */
+  readonly trigger?: "manual";
   readonly productionHooks?: CustomResourceProductionHooks;
   readonly deploy: DeploySetting;
   /**
@@ -3295,6 +3306,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       readonly agentDefinition?: AgentTargetDefinition;
       readonly workflow?: NormalizedWorkflow;
       readonly deploy?: DeploySetting;
+      readonly trigger?: "manual" | undefined;
       readonly productionHooks?: CustomResourceProductionHooks;
     } = {},
   ): MutableTarget => {
@@ -3440,6 +3452,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       ...(directory === undefined ? {} : { directory }),
       role,
       ...(section ? { section } : {}),
+      ...(extra.trigger === undefined ? {} : { trigger: extra.trigger }),
       ...(extra.productionHooks === undefined ? {} : { productionHooks: extra.productionHooks }),
       deploy,
       ...settings,
@@ -3604,6 +3617,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
     for (const field of ["localReplay", "triggers", "onFailure"] as const) {
       if (field in definition) throw new Error(`${origin}.${field} is only supported by event Lambdas.`);
     }
+    const productionHooks = validateCustomResourceProductionHooks(definition.productionHooks, origin);
     claim(
       "lambda",
       { directory: definition.directory ?? getDefaultCustomResourceDirectory(id), id },
@@ -3612,7 +3626,7 @@ function normalize(config: FrameworkConfig): InternalNormalizedConfig {
       definition,
       undefined,
       origin,
-      { productionHooks: validateCustomResourceProductionHooks(definition.productionHooks, origin) },
+      { productionHooks, trigger: validateCustomResourceTrigger(definition, origin) },
     );
   }
 

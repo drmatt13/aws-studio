@@ -22,11 +22,14 @@ export function withClientEnvironment(model: ModeModel, settings?: { mappings: C
   }
   const entries = Object.entries(mappings).map(([name, mapping]) => previewClientBinding(name, clientBindingFor(mapping, model.mode), model));
   const file = CLIENT_ENVIRONMENT_FILES[model.mode];
+  // A mapping whose input lacks its required value is as broken as the file link that should supply it.
+  const missing = new Map(model.resources.flatMap((resource) => resource.inputRequirement?.status === "missing" ? [[resource.id, resource.inputRequirement] as const] : []));
   const edges: ModelEdge[] = entries.flatMap((entry) => entry.sources.flatMap((source, at) => source.entity ? [{
     id: `client-environment:${entry.name}:${source.entity}:${at}`, relation: "maps" as const,
     from: source.entity, to: CLIENT_ENVIRONMENT_ID, provenance: "derived" as const,
     // One connection in both graphs: its detail must not depend on which graph built it.
     label: entry.name, detail: `Maps ${entry.expression} into ${entry.name} in the client environment. Environment export resolves its value.`, source: source.source,
+    ...(missing.has(source.entity) ? { inputRequirement: missing.get(source.entity)! } : {}),
   }] : []));
   return { ...model, resources: [...model.resources.filter((resource) => resource.id !== CLIENT_ENVIRONMENT_ID), {
     id: CLIENT_ENVIRONMENT_ID, kind: "envFile", path: ["Client environment"], absent: false,
