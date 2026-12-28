@@ -45,7 +45,8 @@ test("database verification follows the current PostgreSQL start and reuses only
     assert.equal(await f.observer.problem("postgres", "verification"), undefined);
     assert.equal(f.logs(), 1);
     f.restartDatabase();
-    assert.match((await f.observer.problem("postgres", "verification"))!, /restarted or was recreated/);
+    assert.match((await f.observer.problem("postgres", "verification"))!.message, /restarted or was recreated/);
+    assert.equal((await f.observer.problem("postgres", "verification"))!.kind, "unverified", "a restarted database is not merely outdated");
     f.verify();
     assert.equal(await f.observer.problem("postgres", "verification"), undefined);
     assert.equal(f.logs(), 2);
@@ -57,7 +58,8 @@ for (const file of ["packages/database/prisma/contract.prisma", "packages/databa
   try {
     assert.equal(await f.observer.problem("postgres", "verification"), undefined);
     writeFileSync(path.join(f.root, file), "changed source\n");
-    assert.equal(await f.observer.problem("postgres", "verification"), `${file} changed after local storage was verified. Restart local runtime to rebuild its images, then review any pending local migration in Database.`);
+    assert.deepEqual(await f.observer.problem("postgres", "verification"), { kind: "outdated",
+      message: `${file} changed after the local runtime started. Restart it to apply the change.${file.includes("prisma") ? " Then review any pending local migration in Database." : ""}` });
     f.verify();
     assert.equal(await f.observer.problem("postgres", "verification"), undefined);
   } finally { f.close(); }
@@ -74,7 +76,7 @@ test("root npm scripts are host tooling, but the rest of the root manifest remai
     manifest({ verify: "npm test && npm run contract:check", "contract:check": "node check.ts" });
     assert.equal(await f.observer.problem("postgres", "verification"), undefined);
     manifest({ verify: "npm test" }, { pg: "8.13.0" });
-    assert.match((await f.observer.problem("postgres", "verification"))!, /^package\.json changed after local storage was verified\. Restart/);
+    assert.match((await f.observer.problem("postgres", "verification"))!.message, /^package\.json changed after the local runtime started\. Restart it to apply the change\.$/);
   } finally { f.close(); }
 });
 
@@ -82,12 +84,12 @@ test("many changed inputs are summarized, and an aggregate-only image keeps the 
   const f = fixture();
   try {
     for (const name of ["a", "b", "c", "d", "e"]) writeFileSync(path.join(f.root, `packages/database/prisma/migrations/${name}.json`), "{}\n");
-    assert.match((await f.observer.problem("postgres", "verification"))!, /^packages\/database\/prisma\/migrations\/a\.json, packages\/database\/prisma\/migrations\/b\.json, packages\/database\/prisma\/migrations\/c\.json and 2 more changed after/);
+    assert.match((await f.observer.problem("postgres", "verification"))!.message, /^packages\/database\/prisma\/migrations\/a\.json, packages\/database\/prisma\/migrations\/b\.json, packages\/database\/prisma\/migrations\/c\.json and 2 more changed after/);
   } finally { f.close(); }
   const older = fixture({ aggregate: true });
   try {
     writeFileSync(path.join(older.root, "package.json"), JSON.stringify({ scripts: { verify: "npm test" } }));
-    assert.match((await older.observer.problem("postgres", "verification"))!, /^Database source, migration history or dependencies changed after local storage was verified\. Restart/);
+    assert.match((await older.observer.problem("postgres", "verification"))!.message, /^Database source, migration history or dependencies changed after the local runtime started\. Restart/);
   } finally { older.close(); }
 });
 
@@ -95,10 +97,11 @@ test("legacy images and failed observations cannot establish fresh database read
   const f = fixture();
   try {
     f.legacy();
-    assert.match((await f.observer.problem("postgres", "verification"))!, /no current database source verification/);
+    assert.match((await f.observer.problem("postgres", "verification"))!.message, /no current database source verification/);
     f.fail();
-    const problem = await f.observer.problem("postgres", "verification");
-    assert.match(problem!, /Could not confirm/);
-    assert.doesNotMatch(problem!, /private-driver-value/);
+    const problem = (await f.observer.problem("postgres", "verification"))!;
+    assert.equal(problem.kind, "unavailable", "a check Docker did not answer is not evidence about the database");
+    assert.match(problem.message, /Could not confirm/);
+    assert.doesNotMatch(problem.message, /private-driver-value/);
   } finally { f.close(); }
 });

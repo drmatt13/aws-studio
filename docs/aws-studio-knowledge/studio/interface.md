@@ -232,7 +232,9 @@ runtime settings remain checked against the exported destination; missing or loa
 observations do not imply an ownership conflict. The switch reads the checkout host's single
 verdict, so every tab and a freshly loaded page agree: **Stopped**, **Starting…** (including
 reconnecting existing compute), **Running** and **Stopping…**. Live compute that is unhealthy
-or cannot be reconnected reads **Needs attention** and stays on so it can be turned off; a
+or cannot be reconnected reads **Needs attention** and stays on so it can be turned off. A working
+runtime that started from older settings or database inputs reads **Restart to apply changes** and
+offers **Restart** on the card, without a confirmation. A
 confirmed **Ownership conflict** is a refusal rather than a state. After a Docker restart only
 the database containers Docker revives remain, which is not a session: the switch reads Stopped.
 The existing checkout operations host owns watcher, client and log processes across Studio

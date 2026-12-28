@@ -36,7 +36,7 @@ export function LocalRuntimePopover({ id, anchor, runtime, onClose, onStop, onRe
   const failedStart = !runtime.active && runtime.job?.status === "failed" && (runtime.job.kind === "local-start" || runtime.job.kind === "local-restart")
     ? `The last start failed${runtime.job.summary ? `: ${runtime.job.summary}` : "."} Open Activity for details, then turn Local runtime on to try again.` : undefined;
   const reason = error ?? runtime.error ?? conflict ?? runtime.problem ?? local?.recovery?.message
-    ?? (local?.restartNeeded.length ? "Local services need to restart to pick up updated settings."
+    ?? (local?.restartNeeded.length ? "Settings changed after the local runtime started. Restart it to use them."
       : runtime.active ? local?.readiness?.message : failedStart ?? runtime.blocker)
     ?? "Refresh the runtime status, then turn on Local runtime to start development.";
   // One restart rebuilds images and reverifies storage; offer it instead of stop-then-start.

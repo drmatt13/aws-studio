@@ -197,6 +197,10 @@ export interface LocalRunView {
     readonly waiting?: "compute" | "support";
     /** A blocked runtime that one restart (rebuild and reverify) resolves. */
     readonly remedy?: "restart";
+    /** Everything running is healthy; only source or settings changed after it started. */
+    readonly outdated?: true;
+    /** Usually clears within seconds: a container restarting, or a check Docker did not answer. */
+    readonly transient?: true;
   };
   readonly project: string;
   readonly docker: DockerView;

@@ -26,6 +26,8 @@ function fixture(base = os.tmpdir()) {
   const infrastructureIds = { postgres: "b".repeat(12), pgadmin: "c".repeat(12) };
   let dockerRestarted = false;
   let retainedInfrastructure = false;
+  /** How many container listings Docker leaves unanswered, and how many report api as exited. */
+  let unanswered = 0, restarting = 0;
   writeFileSync(path.join(root, "docker-compose.yml"), "services:\n  api: {}\n");
   writeFileSync(path.join(root, ".env"), "LOCAL_FRAMEWORK_DEPLOYMENT=example-dev\nLOCAL_FRAMEWORK_ACCOUNT=123456789012\nLOCAL_AWS_REGION=us-east-1\n");
   mkdirSync(path.join(root, "client-app"));
@@ -35,11 +37,12 @@ function fixture(base = os.tmpdir()) {
   const run: Runner = async command => {
     const args = [...command.args]; calls.push(args);
     let stdout = "";
+    if (args[0] === "ps" && unanswered > 0) { unanswered--; return { code: 1, stdout: "", stderr: "error during connect" }; }
     if (args[0] === "ps" && !args.some(arg => arg.startsWith("label=com.matts-aws-framework"))) {
       const row = (ID: string, name: string, state: string, status: string) => JSON.stringify({ ID, Names: `recovery-fixture-${name}-1`, State: state, Status: status, Labels: `com.docker.compose.service=${name}` });
       const capturedProject = args.some(arg => emptyProject && arg === `label=com.docker.compose.project=${emptyProject}`);
       stdout = capturedProject ? staleInfrastructure ? [row(infrastructureIds.postgres, "postgres", "running", "Up (healthy)"), row(infrastructureIds.pgadmin, "pgadmin", "running", "Up")].join("\n") : ""
-        : [dockerRestarted ? row(id, "api", "exited", "Exited (255) 3 minutes ago") : row(id, "api", running ? "running" : "exited", running ? "Up (healthy)" : "Exited (0)"),
+        : [restarting > 0 && restarting-- ? row(id, "api", "exited", "Exited (143) 1 second ago") : dockerRestarted ? row(id, "api", "exited", "Exited (255) 3 minutes ago") : row(id, "api", running ? "running" : "exited", running ? "Up (healthy)" : "Exited (0)"),
         ...(dockerRestarted || retainedInfrastructure ? [row(infrastructureIds.postgres, "postgres", "running", "Up 3 minutes (healthy)"), row(infrastructureIds.pgadmin, "pgadmin", "running", "Up 3 minutes")] : [])].join("\n");
     }
     if (args[0] === "inspect") {
@@ -55,6 +58,7 @@ function fixture(base = os.tmpdir()) {
   const local = new LocalEnvironment(root, new Tools(path.resolve(__dirname, "../.."), env), run, env, root, path.join(root, "state"), undefined, true);
   return { root, local, calls, fresh: () => new LocalEnvironment(root, new Tools(path.resolve(__dirname, "../.."), env), run, env, root, path.join(root, "state")),
     setForeign: () => { owner = path.dirname(root); }, setUnknown: () => { missingLabels = true; },
+    unanswer: (count: number) => { unanswered = count; }, restartContainer: (observations: number) => { restarting = observations; },
     setStopped: () => { running = false; }, setDockerRestarted: () => { dockerRestarted = true; }, infrastructureIds, setExpected: (names: string[]) => { expected = names; },
     setOldContainers: () => { startedAt = "2000-01-01T00:00:00.000Z"; },
     retainInfrastructure: () => { retainedInfrastructure = true; expected = ["api", "postgres", "pgadmin"]; },
@@ -204,6 +208,44 @@ test("settings written after container creation block reconnection even with the
     f.setOldContainers();
     await assert.rejects(() => f.local.assertRecoverable(), /settings changed after these containers/);
     assert.ok(f.calls.every(args => !args.some(arg => ["up", "start", "build", "stop", "down", "volume", "run"].includes(arg))));
+  } finally { f.dispose(); }
+});
+
+const supported = { watch: { running: true }, client: { running: true } };
+
+test("a start survives a container restarting and one unanswered Docker check, but not a container that stays down", async t => {
+  const f = fixture(); try {
+    t.mock.method(globalThis, "fetch", async () => new Response("ok"));
+    f.restartContainer(2);
+    await f.local.waitUntilReady(new AbortController().signal, () => supported);
+    f.unanswer(1);
+    await f.local.waitUntilReady(new AbortController().signal, () => supported);
+    f.restartContainer(1000);
+    const from = Date.now();
+    await assert.rejects(() => f.local.waitUntilReady(new AbortController().signal, () => supported), /Needs attention: api/);
+    assert.ok(Date.now() - from < 10_000, "a lasting failure ends the start well before its deadline");
+  } finally { f.dispose(); }
+});
+
+test("a pending source change does not fail a start that is otherwise ready", async t => {
+  const f = fixture(); try {
+    t.mock.method(globalThis, "fetch", async () => new Response("ok"));
+    f.local.readiness = async () => ({ state: "blocked", observedAt: "now", message: "package.json changed", remedy: "restart", outdated: true });
+    await f.local.waitUntilReady(new AbortController().signal, () => supported);
+  } finally { f.dispose(); }
+});
+
+test("settings exported after a healthy runtime started are a pending change; an unhealthy one stays a problem", async t => {
+  const f = fixture(); try {
+    t.mock.method(globalThis, "fetch", async () => new Response("ok"));
+    f.setOldContainers();
+    const healthy = await f.local.view({ engine: "running", desktop: true }, supported);
+    assert.deepEqual(healthy.restartNeeded, ["api"]);
+    assert.equal(healthy.readiness?.outdated, true); assert.equal(healthy.readiness?.remedy, "restart");
+    assert.match(healthy.readiness!.message, /settings changed after these containers started/);
+    f.setExpected(["api", "worker"]);
+    const partial = await f.local.view({ engine: "running", desktop: true }, supported);
+    assert.equal(partial.readiness?.outdated, undefined); assert.equal(partial.readiness?.remedy, "restart");
   } finally { f.dispose(); }
 });
 

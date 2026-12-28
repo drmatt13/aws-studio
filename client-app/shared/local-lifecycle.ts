@@ -10,11 +10,13 @@ import type { JobView, LocalRunView } from "./deploy";
  *   infrastructure (restart policies) and leftover support processes are not a session.
  * - starting: a start/reconnect is in flight, or compute is demonstrably warming.
  * - running: compute and its support processes are ready.
+ * - outdated: everything running is healthy, but source or settings changed after it
+ *   started. One restart applies them; nothing is wrong.
  * - stopping: a stop is in flight.
  * - attention: compute is live but not ready and nothing is converging it. The switch
  *   stays on so it can be turned off, which always returns to a clean off.
  */
-export type RuntimeLifecycle = "off" | "starting" | "running" | "stopping" | "attention";
+export type RuntimeLifecycle = "off" | "starting" | "running" | "outdated" | "stopping" | "attention";
 
 export type RuntimeOperationKind = "local-start" | "local-stop" | "local-restart" | "local-attach-watch";
 
@@ -31,7 +33,7 @@ export function runtimeOperationKind(job: Pick<JobView, "kind" | "status"> | und
  * which is never rendered as off.
  */
 export function deriveRuntimeLifecycle(
-  view: Pick<LocalRunView, "docker" | "observationProblem" | "activeContainerCount" | "readiness" | "restartNeeded" | "recovery">,
+  view: Pick<LocalRunView, "docker" | "observationProblem" | "activeContainerCount" | "readiness" | "recovery">,
   operation?: RuntimeOperationKind,
 ): RuntimeLifecycle | undefined {
   if (operation === "local-stop") return "stopping";
@@ -41,7 +43,15 @@ export function deriveRuntimeLifecycle(
   if (view.recovery?.state === "reconnecting") return "starting";
   if (view.recovery?.state === "failed") return "attention";
   const readiness = view.readiness;
-  if (readiness?.state === "ready") return view.restartNeeded.length ? "attention" : "running";
+  if (readiness?.outdated) return "outdated";
+  if (readiness?.state === "ready") return "running";
   if (readiness?.state === "starting") return readiness.progressing === false ? "attention" : "starting";
   return "attention";
+}
+
+/** Why work cannot use the local runtime now; undefined when it is ready and current. */
+export function localWorkRefusal(local: Pick<LocalRunView, "lifecycle" | "operation" | "observationProblem" | "ownershipConflict">, work: string): string | undefined {
+  const settled = !local.operation && !local.observationProblem && !local.ownershipConflict;
+  if (settled && local.lifecycle === "running") return undefined;
+  return settled && local.lifecycle === "outdated" ? `Restart local runtime to apply changes before ${work}.` : `Run the local stack before ${work}.`;
 }

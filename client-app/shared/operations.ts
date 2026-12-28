@@ -2,17 +2,26 @@
 export const OPERATIONS_VERSION = 1 as const;
 /** Retained to recognize failed database gates in existing Activity journals. */
 export const LOCAL_DATABASE_VERIFICATION_STEP = "Verify local database";
-/** Initializes proven empty local storage, then verifies the saved contract. */
+/** The separate database step of earlier versions, kept for their journals and hosts. */
 export const LOCAL_DATABASE_PREPARATION_STEP = "Prepare local database";
 /** Stable local runtime step labels. Activity lists them and the map's Local runtime card narrates them. */
 export const LOCAL_START_STEPS = {
   verify: "Verify the development deployment and Docker",
   environment: "Generate client-app/.env.development.local and local runtime settings",
   sources: "Generate source projections",
-  database: LOCAL_DATABASE_PREPARATION_STEP,
   containers: "Start local application containers",
   client: "Watch source and start the web client",
 } as const;
+/**
+ * A start that failed on the local database rather than on Docker or the application. Containers and the
+ * database start in one step, so its fixed summary (cli/local-startup-diagnostics.mjs) tells them apart.
+ */
+export function databaseStartupFailed(job: Pick<JobView, "kind" | "status" | "steps" | "summary">): boolean {
+  if (job.status !== "failed" || !["local-start", "local-restart"].includes(job.kind)) return false;
+  const failed = job.steps?.find(step => step.status === "failed")?.label;
+  return failed === LOCAL_DATABASE_PREPARATION_STEP || failed === LOCAL_DATABASE_VERIFICATION_STEP
+    || failed === LOCAL_START_STEPS.containers && /^(?:Error: )?Local (?:database|PostgreSQL) /.test(job.summary ?? "");
+}
 export const LOCAL_STOP_STEPS = { client: "Stop the watch and the web client", containers: "Stop containers" } as const;
 
 /** Steady local processes are runtime support, not unfinished operations. */

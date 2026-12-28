@@ -311,6 +311,12 @@ to its owner SID and creation time; POSIX identity retains its UID and start tim
 runner is separate from application Compose and its stop/cleanup lifecycle.
 Owned Windows command trees use the shared [native Job Object supervisor](../../../packages/aws-studio/cli/windows-job.ps1);
 assignment happens before the command resumes, and closing the job kills its descendants.
+Studio starts that supervisor from a program compiled once
+([windows-launcher.ts](../../../client-app/server/deploy/windows-launcher.ts)) instead of compiling the
+script's C# for every command, which cost about 0.6 seconds each. The program is built from the shipped
+script itself, kept per source hash under `%LOCALAPPDATA%\aws-studio\supervisor` in a current-user-only
+directory, and used only while its recorded SHA-256 matches. When it is missing, altered or cannot be
+built, the shipped script runs exactly as before.
 
 Evaluator children receive synthetic mode inputs and condition outcomes rather than
 authored environment-file values. The original trusted-source evaluator retains host

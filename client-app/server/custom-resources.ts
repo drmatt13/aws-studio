@@ -2,6 +2,7 @@ import { CUSTOM_RESOURCE_OPERATIONS, type CustomResourceOperation } from "aws-st
 import { EditError } from "aws-studio/source/io";
 import { localCustomResourceTargets, type CustomResourceRunResult } from "../shared/custom-resources";
 import type { LocalRunView } from "../shared/deploy";
+import { localWorkRefusal } from "../shared/local-lifecycle";
 import type { Snapshot } from "../shared/model";
 
 interface CustomResourceRunContext {
@@ -35,9 +36,8 @@ export async function runLocalCustomResources(value: unknown, context: CustomRes
   }
   const useDefaultOrder = !once && targets.length === expectedTargets.length && targets.every((target, index) => target === expectedTargets[index]);
   const local = await context.localStatus();
-  if (local.lifecycle !== "running" || local.operation || local.observationProblem || local.ownershipConflict) {
-    throw new EditError(409, "Run the local stack before testing Custom Resources.");
-  }
+  const refusal = localWorkRefusal(local, "testing Custom Resources");
+  if (refusal) throw new EditError(409, refusal);
   const origin = await context.runnerOrigin(local);
   const current = context.snapshot();
   if (!current || current.revision !== snapshot.revision || current.models.dev.status !== "ok" || current.models.dev.stale) {

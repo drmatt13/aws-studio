@@ -43,6 +43,8 @@ test("Studio invokes the owned local interpreter with JSON sent through stdin", 
   await assert.rejects(run({ ...request, revision: "old" }), /Refresh the Development map/);
   await assert.rejects(run({ ...request, target: "lambda:fixture" }), /workflow enabled for local execution/);
   await assert.rejects(run(request), /Run the local stack/);
+  runtime = { ...localRuntimeView("ready"), lifecycle: "outdated" };
+  await assert.rejects(run(request), /Restart local runtime to apply changes before invoking the workflow\./);
   runtime = localRuntimeView("ready");
   await assert.rejects(run({ ...request, input: "漢".repeat(90_000) }), /payload limit/);
   const directPost = (headers: Record<string, string>) => new Promise<number | undefined>((resolve, reject) => {

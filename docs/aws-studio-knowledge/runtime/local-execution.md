@@ -112,7 +112,7 @@ observation with a permissions remedy, rather than evidence that Docker stopped.
 
 Events marked `localReplay: true` still originate in AWS: `withLocalReplay` in [event-replay.ts](../../../packages/aws-studio/src/runtime/event-replay.ts) captures payloads through dev S3/SQS infrastructure; the local dispatcher polls and invokes the declared handler. Queue acknowledgments/retries and handler completion are distinct. This is not local emulation of every event source.
 
-Local does **not** mean offline: Cognito, stack-created secret reads, workflow service SDK calls/bridges, event replay and models can reach AWS/providers. AWS profile permissions may exceed deployed roles. Default Compose startup runs `db:prepare-local` in the compatibility-named `prisma-verify` service: initialize proven empty local storage, then verify the contract. Existing signed storage is only verified; unknown populated storage, drift and pending migrations block application consumers. Migration packages, orphan cleanup and test identity setup have separate authorizations/profiles and are never compute-start dependencies. A preparation failure leaves PostgreSQL available for the Database workbench. Its result records per-file input identities (`localDatabaseInputs`, which ignores root npm `scripts`; cloud review still binds the exact `databaseInputsDigest`). [database-readiness.ts](../../../client-app/server/deploy/database-readiness.ts) compares them with the checkout on every status read and names changed files; such readiness carries `remedy: "restart"`, which Details offers as one `local-restart`. Studio reports readiness only after container health and client HTTP checks; that does not prove authenticated application correctness. Runner restart loses in-memory workflows/callbacks. [Environment delivery](environment.md) defines supplied values; [maintenance](../guides/verification-and-maintenance.md) separates offline tests from Docker/live checks.
+Local does **not** mean offline: Cognito, stack-created secret reads, workflow service SDK calls/bridges, event replay and models can reach AWS/providers. AWS profile permissions may exceed deployed roles. Default Compose startup runs `db:prepare-local` in the compatibility-named `prisma-verify` service: initialize proven empty local storage, then verify the contract. Existing signed storage is only verified; unknown populated storage, drift and pending migrations block application consumers. Migration packages, orphan cleanup and test identity setup have separate authorizations/profiles and are never compute-start dependencies. A preparation failure leaves PostgreSQL available for the Database workbench. Its result records per-file input identities (`localDatabaseInputs`, which ignores root npm `scripts`; cloud review still binds the exact `databaseInputsDigest`). [database-readiness.ts](../../../client-app/server/deploy/database-readiness.ts) compares them with the checkout on every status read and names changed files; that readiness is `outdated` with `remedy: "restart"`, which the card and Details offer as one `local-restart`. Studio reports readiness only after container health and client HTTP checks; that does not prove authenticated application correctness. Runner restart loses in-memory workflows/callbacks. [Environment delivery](environment.md) defines supplied values; [maintenance](../guides/verification-and-maintenance.md) separates offline tests from Docker/live checks.
 
 The development map's **Local runtime** switch uses the existing guarded startup/stop
 operations. A fresh AWS observation must confirm the selected development target,
@@ -121,21 +121,29 @@ container runtime. Explicit start and restart regenerate development exports aft
 root `.env`, `.framework/local/resources.json`, and `client-app/.env.development.local`.
 Export generation preserves authored values and validates the exported destination
 before compute starts. Existing files cannot replace a fresh AWS completion check.
-Successful export immediately refreshes deployment observations, before database and
-container startup finish. Deploy presents missing or outdated exports on a stopped
+A generated file whose contents did not change is left untouched: the date of root `.env` is what
+marks running containers as started from older settings, so an identical export must not move it.
+Successful export immediately refreshes deployment observations, before container startup finishes. Deploy presents missing or outdated exports on a stopped
 checkout as normal startup preparation: **Start development** regenerates them. During
 a local operation, one progress finding replaces the stopped/readiness cards; active
 runtime destination conflicts and incompatible deployments remain visible.
 Startup never deploys resources, applies migrations or seeds identities.
 Startup clears inherited `COMPOSE_PROFILES` so maintenance profiles cannot be enabled
-implicitly. A separate **Generate source projections** step completes before
-**Prepare local database** uses `dev.mjs --prepare-database --skip-generation`
-(`--verify-database` remains a CLI alias) to start only PostgreSQL and its storage prerequisite, then
-waits for that one-shot container before building the remaining services. The shared
-`LOCAL_DATABASE_PREPARATION_STEP` label binds Activity's **Review local database**
-recovery action to that failed prerequisite; it opens `/database#status` without an
-inspection or write. The prior `LOCAL_DATABASE_VERIFICATION_STEP` label remains recognized
-in saved Activity journals. Preparation proves complete metadata emptiness and absent
+implicitly. A separate **Generate source projections** step completes before **Start local
+application containers** runs `dev.mjs --detach --skip-generation`: one Compose pass builds the
+images, starts PostgreSQL, waits for the `prisma-verify` one-shot to prepare and verify storage, and
+only then starts the services that depend on it. Do not prepare the database in a pass of its own;
+it repeats the build, the ownership checks and the preparation. (`dev.mjs --prepare-database` and its
+alias `--verify-database` remain for older Studio versions.) The web client starts together with that
+pass, because it needs only the exports and generated sources; a start that fails or is cancelled before
+its containers are up stops the client it launched, and never one that was already serving. The log
+follower also starts then, except in a project with no container yet, where Docker's follower would exit
+at once; it then starts with the watcher.
+`databaseStartupFailed` in [operations.ts](../../../client-app/shared/operations.ts) recognizes a
+database failure of that step by its fixed summary, so Activity explains storage recovery without an
+inspection or write; the step labels of earlier versions remain recognized in saved journals.
+One `dev.mjs` run resolves the Compose configuration once and reuses it, but reads container and volume
+ownership again right before Compose. Preparation proves complete metadata emptiness and absent
 marker/ledger state, captures the additive native plan, then rechecks inside Prisma's
 locked writer transaction before initializing. Unknown populated databases are never
 adopted, reset or signed. Bounded prerequisite logs supply fixed, sanitized remedies
@@ -165,7 +173,7 @@ and config-file labels must match this checkout; volume project/logical-name lab
 match the selected project. Another checkout's project is refused without cleanup or
 volume removal. Save needed data before stopping PostgreSQL. Older projects may still use a volume per Compose project. Retained-cluster login and missing-database failures have fixed
 diagnostics; startup never repairs roles or recreates a database inside an existing cluster.
-Export freshness compares application-compute start times. Retained PostgreSQL and pgAdmin
+Export freshness compares application-compute start times with root `.env`. Retained PostgreSQL and pgAdmin
 containers may predate a new export without blocking fresh compute or reconnection;
 native Compose reconciliation and database readiness still check their configuration and health.
 
@@ -193,6 +201,27 @@ ready and that nothing is converging (a crashed or unhealthy service, a reconnec
 exports lost under running compute) is **Needs attention**; the switch stays on so it can be
 turned off, which always ends in a clean Stopped. Unknown observations (`lifecycle` absent) are
 never rendered as Stopped.
+
+**Outdated is not broken.** A runtime that works but started from older settings, dependencies or
+database inputs is **Restart to apply changes** (`outdated`), with a one-click **Restart** on the card.
+It takes precedence only when nothing is actually wrong: the watcher and client run and the client
+answers. A change made while a start is still running never fails that start; the finished runtime is
+reported as outdated instead. Development work that needs current containers (custom-resource and
+workflow runs) refuses with the same words through `localWorkRefusal`.
+
+**An observation is believed only when it can be.** A status read that overlaps the end of a start,
+stop or restart is discarded and read again (`localGeneration` in
+[service.ts](../../../client-app/server/deploy/service.ts)), so a read that began before a stop cannot
+report the stopped runtime as unhealthy. A failed Docker read is retried once. Problems that normally
+clear by themselves (a container restarting after a source change, a service not created yet, an
+unreadable database check) are marked `transient` and shown as Starting for `TRANSIENT_GRACE_MS`
+before they become Needs attention; `waitUntilReady` applies the same grace to a start.
+
+**Reading status is cheap.** [docker-reads.ts](../../../client-app/server/deploy/docker-reads.ts)
+answers the fixed read-only commands of a status read (`version`, `ps`, `inspect`) from the engine's
+local socket, and keeps the resolved Compose configuration until one of its files or the environment
+changes, for at most 30 seconds. Anything else, and any failure or unexpected answer, runs the Docker
+CLI as before; no command that changes something is ever answered there.
 
 **A session is application compute.** `activeContainerCount` counts only compute: the API and
 WebSocket servers, the invocation runner, framework services and runner work. `postgres`,
@@ -237,7 +266,8 @@ A persisted stop intent in the existing run record prevents automatic recovery f
 undoing intentional shutdown; startup explicitly replaces that intent. Failed recovery is
 bounded to the observed runtime generation; **Check again** explicitly retries it. The map shares
 that repository-scoped query across navigation and refreshes it every five seconds
-(two during a runtime operation), alongside existing operation events. Read errors stay
+(every second while the runtime is starting, stopping or running an operation), alongside existing
+operation events. Read errors stay
 unknown rather than becoming stopped; last-known active evidence remains explicitly
 unavailable until a successful observation confirms shutdown. A failed observation retains
 engagement, but never retains a finished operation as an ongoing start or stop. Active compute containers,

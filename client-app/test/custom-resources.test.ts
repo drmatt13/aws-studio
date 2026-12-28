@@ -36,6 +36,8 @@ test("Studio sends only its current Development inventory to the owned runner", 
   await assert.rejects(run({ ...body, mode: "prod" }), /Development declaration mode/);
   await assert.rejects(run({ ...body, revision: "stale" }), /Refresh the Development map/);
   await assert.rejects(run(body), /Run the local stack/);
+  runtime = { ...localRuntimeView("ready"), lifecycle: "outdated" };
+  await assert.rejects(run(body), /Restart local runtime to apply changes before testing Custom Resources\./);
   runtime = localRuntimeView("ready");
   assert.equal((await run(body)).results[0]?.status, "succeeded");
   const expectedTargets = ["lambda:fixture-0", "lambda:fixture-2"];

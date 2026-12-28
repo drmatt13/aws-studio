@@ -503,6 +503,8 @@ own guards stay in the scripts.
 | `jobs.ts` | Attached children, numbered log lines (memory plus JSONL on disk), a lock per deployment and for local work, process-tree cancellation, records that survive a restart (a job that was running is reported interrupted, never resumed). |
 | `observe.ts` | AWS reads only through `deploy:status` (profiles, discover, status, watch) and `destroy:resources --plan`, with short caches and shared in-flight reads. |
 | `prereqs.ts`, `local.ts`, `local-commands.ts` | Tool probes; containers by Compose label; exported files; the direct commands for the web client and the watch. |
+| `docker-reads.ts` | The fixed read-only Docker commands of a status read, answered from the engine's socket; the Docker CLI answers everything else and any failure. |
+| `windows-launcher.ts` | The Windows process supervisor, compiled once per source hash instead of for every command. |
 | `process.ts`, `tether.mjs` | Spawning with a curated environment (static AWS keys, `AWS_PROFILE`, `PROD_DEPLOYMENT` and `FRAMEWORK_MODE` dropped; `FRAMEWORK_DEPLOY_VIA=studio`), and the tether that stops a program when Studio's pipe closes. |
 
 ### Safety, as enforced

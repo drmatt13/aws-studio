@@ -39,7 +39,7 @@ export interface OperationContext {
   readonly env: NodeJS.ProcessEnv;
   readonly run: Runner;
   readonly exportDirectory: string;
-  readonly jobs: Pick<JobManager, "holder">;
+  readonly jobs: Pick<JobManager, "holder" | "cancel">;
   readonly plans: PlanStore;
   readonly teardowns: TeardownStore;
   readonly local: LocalEnvironment;
@@ -424,6 +424,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
     let connectionRevision: string | undefined;
     let projectAtStart: string | undefined;
     let hadActiveCompute = false;
+    // The web client this start launched while its containers were still starting.
+    let warmingClient: string | undefined;
     const env = studioEnvironment(context.env, { profile: credentials.name });
     // Starting compute never opts into migration or identity setup profiles.
     env.COMPOSE_PROFILES = "";
@@ -481,20 +483,16 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
         command: () => context.tools.cli("framework:generate", [], env),
       },
       {
-        // Activity's contextual recovery action uses this stable step label.
-        label: LOCAL_START_STEPS.database,
-        run: async () => {
-          assertConnection();
-          assertExports();
-          context.local.writeRunRecord({ profile: credentials.name, deployment: name, account, region: selectedRegion, startedAt: new Date().toISOString() });
-        },
-        command: () => context.tools.cli("dev", ["--prepare-database", "--skip-generation", "--profile", credentials.name], env),
-      },
-      {
+        // One Compose pass: it initializes empty local storage and verifies it before any
+        // service that uses the database starts, so preparing it separately only repeated the build.
         label: LOCAL_START_STEPS.containers,
         run: async () => {
           assertConnection(); assertExports();
-          context.startManaged("local-logs", credentials.name);
+          context.local.writeRunRecord({ profile: credentials.name, deployment: name, account, region: selectedRegion, startedAt: new Date().toISOString() });
+          // Docker's log follower exits at once for a project with no container; a first start follows from the next step.
+          if ((await context.local.services().catch(() => [])).length) context.startManaged("local-logs", credentials.name);
+          // The client needs only the settings and generated sources, both current by now.
+          if (!context.jobs.holder("local-client")) warmingClient = context.startManaged("local-client", credentials.name).id;
         },
         command: () => context.tools.cli("dev", ["--detach", "--skip-generation", "--profile", credentials.name], env),
       },
@@ -502,8 +500,8 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
         label: LOCAL_START_STEPS.client,
         run: async (step) => {
           assertConnection();
-          context.startManaged("local-watch", credentials.name);
-          context.startManaged("local-client", credentials.name);
+          warmingClient = undefined;
+          for (const kind of ["local-logs", "local-watch", "local-client"] as const) context.startManaged(kind, credentials.name);
           step.log("Local database is ready. Startup initializes only proven empty local storage; database migrations, orphan cleanup and test identity setup remain separate actions.");
           await context.local.waitUntilReady(step.signal, () => ({ watch: { running: !!context.jobs.holder("local-watch") }, client: { running: !!context.jobs.holder("local-client") } }), Number(context.env.FRAMEWORK_LOCAL_READY_TIMEOUT_MS ?? 60_000));
           step.setSummary(`Local services for ${name} are ready; the web client answers HTTP requests.`);
@@ -514,7 +512,11 @@ const BUILDERS: Readonly<Record<OperationKind, Builder>> = {
       kind: "local-start", title: `Start development against ${name}`, params: { deployment: name, profile: credentials.name, mode: "dev", ...(selectedAccount ? { account: selectedAccount } : {}), ...(selectedRegion ? { region: selectedRegion } : {}), export: true },
       deployment: name, locks: ["local", "exports"], steps,
       cancelNote: "Stopped starting. Containers already started keep running; stop development to stop them. Their data is preserved.",
-      onSettled: () => context.changed(undefined, undefined),
+      onSettled: () => {
+        // A start that never got its containers up leaves no web client behind.
+        if (warmingClient) context.jobs.cancel(warmingClient);
+        context.changed(undefined, undefined);
+      },
     };
   },
 

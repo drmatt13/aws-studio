@@ -7,7 +7,7 @@ import { operationsQuery } from "../operations/queries";
 import { useStudio } from "../studio";
 import { deployApi } from "./api";
 import { useDeploymentObservation } from "./observations";
-import { mergeLocalRuntime, runtimePresentation, runtimeStartEligibility, runtimeVisible } from "./local-runtime-state";
+import { mergeLocalRuntime, runtimePollInterval, runtimePresentation, runtimeStartEligibility, runtimeVisible } from "./local-runtime-state";
 
 const LOCAL_KINDS = new Set(["local-start", "local-stop", "local-restart", "local-attach-watch"]);
 type RuntimeAction = "local-start" | "local-stop" | "local-restart";
@@ -35,7 +35,7 @@ export function useLocalRuntime() {
   const operations = useQuery({ ...operationsQuery(), enabled: false });
   const jobs = (operations.data?.jobs ?? []).filter(job => LOCAL_KINDS.has(job.kind));
   const job = jobs.find(job => job.status === "running") ?? [...jobs].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
-  const local = useQuery({ ...localRuntimeQuery(repository), refetchInterval: job?.status === "running" ? 2000 : 5000,
+  const local = useQuery({ ...localRuntimeQuery(repository), refetchInterval: query => runtimePollInterval(query.state.data, job),
     refetchIntervalInBackground: false });
   const mutation = useMutation({ mutationKey: ["deploy", "local-action", repository], gcTime: 0, retry: false,
     mutationFn: async (kind: RuntimeAction) => {

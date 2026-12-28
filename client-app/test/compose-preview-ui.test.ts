@@ -419,13 +419,27 @@ test("a start that is only being submitted cannot be interrupted yet", async () 
   assert.deepEqual(cancels, []);
 });
 
-test("drifted database inputs offer one restart in Details instead of stop-then-start", async () => {
+test("changed source keeps the runtime calm and applies with one click on the card", async () => {
+  local = { ...runningLocal(), lifecycle: "outdated", readiness: { state: "blocked", observedAt: NOW, remedy: "restart", outdated: true,
+    message: "package.json changed after the local runtime started. Restart it to apply the change." } };
+  const control = await mount(false);
+  await ui.waitFor(() => assert.equal(status(control), "Restart to apply changes"));
+  assert.equal(cardOf(control).dataset.scene, "running", "a healthy runtime is not drawn as a problem");
+  assert.equal(control.getAttribute("aria-checked"), "true");
+  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Restart local runtime" }));
+  await settled(control);
+  assert.deepEqual(operations, ["local-restart"], "no dialog and no second click");
+  assert.equal(ui.screen.queryByRole("button", { name: "Restart local runtime" }), null);
+});
+
+test("a restart remedy is offered in Details instead of stop-then-start", async () => {
   local = { ...runningLocal(), lifecycle: "attention", readiness: { state: "blocked", observedAt: NOW, remedy: "restart",
-    message: "package.json changed after local storage was verified. Restart local runtime to rebuild its images, then review any pending local migration in Database." } };
+    message: "Local PostgreSQL restarted or was recreated after its storage check." } };
   const control = await mount(false);
   await ui.waitFor(() => assert.equal(status(control), "Needs attention"));
+  assert.equal(ui.screen.queryByRole("button", { name: "Restart local runtime" }), null, "a problem is explained before it is acted on");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Local runtime details" }));
-  assert.ok(await ui.screen.findByText(/^package\.json changed after local storage was verified/));
+  assert.ok(await ui.screen.findByText(/^Local PostgreSQL restarted/));
   assert.equal(ui.screen.queryByRole("button", { name: "Check again" }), null, "the one remedy is offered instead");
   assert.ok(ui.screen.getByRole("button", { name: "Stop runtime" }));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Restart runtime" }));

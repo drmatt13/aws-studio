@@ -51,6 +51,15 @@ const isActiveContainerState = (state: string) => ["running", "restarting", "pau
 const INFRASTRUCTURE_SERVICES: ReadonlySet<string> = new Set(["postgres", "pgadmin", "prisma-verify"]);
 export const isInfrastructureService = (name: string | undefined): boolean => name !== undefined && INFRASTRUCTURE_SERVICES.has(name);
 
+/**
+ * A source change restarts a container, and Docker sometimes does not answer once. Either lasts a
+ * second or two, so only a problem that outlives this is reported as one.
+ */
+export const TRANSIENT_GRACE_MS = 5000;
+
+type Readiness = NonNullable<LocalRunView["readiness"]>;
+type ManagedProcesses = { readonly watch: ManagedProcessView; readonly client: ManagedProcessView };
+
 /** A detached worker must not forget watch/client jobs still owned by the Studio host. */
 export function persistedLocalHolder(stateDirectory: string, lock: string): JobView | undefined {
   const kinds = lock === "local" ? ["local-start", "local-stop", "local-restart", "local-attach-watch"]
@@ -320,7 +329,7 @@ export class LocalEnvironment {
   }
 
   /** Consider the configured project only after proving a stale capture has no active work. */
-  private async discoverProject(managed: { readonly watch: ManagedProcessView; readonly client: ManagedProcessView }): Promise<void> {
+  private async discoverProject(managed: ManagedProcesses): Promise<void> {
     const record = this.runRecord();
     const candidate = this.configuredProject;
     if (!record?.project || record.project === candidate || managed.watch.running || managed.client.running) return;
@@ -355,7 +364,7 @@ export class LocalEnvironment {
     return active.map(container => container.id);
   }
 
-  async assertStopped(docker: DockerView, managed: { readonly watch: ManagedProcessView; readonly client: ManagedProcessView }): Promise<void> {
+  async assertStopped(docker: DockerView, managed: ManagedProcesses): Promise<void> {
     if (managed.watch.running || managed.client.running) throw new LocalRuntimeConflict("Stop local runtime before changing development resources.");
     if (docker.engine === "unknown") throw new LocalRuntimeConflict("Local runtime status is unavailable. Check Docker and stop local runtime before changing development resources.");
     if (docker.engine !== "running") return;
@@ -395,7 +404,7 @@ export class LocalEnvironment {
     return new Map(defaults.map(([name]) => [name, { oneShot: oneShots.has(name) }]));
   }
 
-  async view(docker: DockerView, managed: { readonly watch: ManagedProcessView; readonly client: ManagedProcessView }): Promise<LocalRunView> {
+  async view(docker: DockerView, managed: ManagedProcesses): Promise<LocalRunView> {
     const exported = this.exported();
     let observationProblem: string | undefined = docker.engine === "unknown" ? docker.problem ?? "Could not determine whether Docker is running. Check Docker and try again." : undefined;
     let ownershipConflict: string | undefined;
@@ -427,12 +436,15 @@ export class LocalEnvironment {
     const setupProblem = engaged ? this.setupProblem() : undefined;
     const { at: _at, ...files } = exported;
     const blocked = (message: string) => ({ state: "blocked" as const, observedAt: new Date().toISOString(), message });
-    let readiness: NonNullable<LocalRunView["readiness"]> = observationProblem ? blocked(observationProblem)
+    let readiness: Readiness = observationProblem ? blocked(observationProblem)
       : this.project !== this.configuredProject ? blocked("App name changed while a development binding is captured. Stop local runtime before starting the newly configured project; the current project's containers and data are preserved.")
       : !engaged ? { state: "stopped", observedAt: new Date().toISOString(), message: "Local services are stopped." }
       : setupProblem ? blocked(setupProblem)
       : settingsProblem ? blocked(settingsProblem)
-      : restartNeeded.length ? { ...blocked("Local settings changed after these containers started. Restart local runtime to use the current development outputs."), remedy: "restart" as const }
+      : restartNeeded.length ? await this.readiness(services, managed).then((current): Readiness => ({
+        ...blocked("Local settings changed after these containers started. Restart local runtime to use the current development outputs."), remedy: "restart",
+        ...(current.state === "ready" || current.outdated ? { outdated: true } : {}), ...(current.transient ? { transient: true } : {}),
+      }))
       : await this.readiness(services, managed);
     // A persisted stop intent forbids automatic reconnection, so waiting for support processes is a stall.
     if (readiness.state === "starting" && record?.stopped) readiness = { ...readiness, progressing: false,
@@ -457,7 +469,7 @@ export class LocalEnvironment {
   }
 
   /** Observation, not an inference from a successful process launch. */
-  async readiness(services: readonly ServiceView[], managed: { readonly watch: ManagedProcessView; readonly client: ManagedProcessView }, checkClient = true) {
+  async readiness(services: readonly ServiceView[], managed: ManagedProcesses, checkClient = true): Promise<Readiness> {
     const disabled = await this.disabledServiceIds(services);
     // The launcher exits successfully when Deploy is off. Keep genuine startup
     // failures visible, even for a currently disabled declaration.
@@ -465,7 +477,7 @@ export class LocalEnvironment {
     const observedAt = new Date().toISOString();
     // `progressing` separates services that are coming up (running, restarting, support processes
     // reconnecting) from a startup that has stalled (missing or never-started services).
-    const result = (state: "ready" | "starting" | "blocked" | "stopped", message: string, wait?: { readonly progressing: boolean; readonly waiting: "compute" | "support" }) => ({ state, observedAt, message, ...wait });
+    const result = (state: Readiness["state"], message: string, detail?: Omit<Readiness, "state" | "observedAt" | "message">): Readiness => ({ state, observedAt, message, ...detail });
     if (!services.some(service => isActiveContainerState(service.state)) && !managed.client.running && !managed.watch.running) return result("stopped", "Local services are stopped.");
     let expected: Map<string, { readonly oneShot: boolean }>;
     try { expected = await this.expectedServices(disabled); }
@@ -475,23 +487,29 @@ export class LocalEnvironment {
     services = services.filter(service => expected.has(service.name) || disabled.has(service.name))
       .map(service => ({ ...service, oneShot: expected.get(service.name)?.oneShot ?? service.oneShot }));
     const failed = services.filter(service => service.health === "unhealthy" || service.oneShot && service.exitCode !== undefined && service.exitCode !== 0 || !service.oneShot && service.state === "exited");
-    if (failed.length) return result("blocked", `Needs attention: ${failed.map(service => service.name).join(", ")}. Open its logs. Startup initializes only proven empty local storage. Inspect existing database issues and review migrations in Database.`);
+    if (failed.length) return result("blocked", `Needs attention: ${failed.map(service => service.name).join(", ")}. Open its logs. Startup initializes only proven empty local storage. Inspect existing database issues and review migrations in Database.`,
+      // Compose Watch stops and starts a service to apply a change. A failed health check or one-shot does not undo itself.
+      failed.every(service => !service.oneShot && service.health !== "unhealthy") ? { transient: true } : undefined);
     const missing = [...expected.keys()].filter(name => !services.some(service => service.name === name));
-    if (missing.length) return result("starting", `Waiting for local containers: ${missing.join(", ")}. Startup is incomplete while required services are missing.`, { progressing: false, waiting: "compute" });
+    if (missing.length) return result("starting", `Waiting for local containers: ${missing.join(", ")}. Startup is incomplete while required services are missing.`, { progressing: false, waiting: "compute", transient: true });
     const unready = services.filter(service => service.oneShot ? service.state !== "exited" || service.exitCode !== 0 : service.state !== "running" || service.health === "starting");
-    if (!services.length || unready.length) return result("starting", "Waiting for local services, source watch and web client.", { progressing: services.length > 0 && unready.every(service => service.state === "running" || service.state === "restarting"), waiting: "compute" });
+    if (!services.length || unready.length) {
+      const progressing = services.length > 0 && unready.every(service => service.state === "running" || service.state === "restarting");
+      return result("starting", "Waiting for local services, source watch and web client.", { progressing, waiting: "compute", ...(progressing ? {} : { transient: true }) });
+    }
     const postgres = services.find(service => service.name === "postgres");
     const verification = services.find(service => service.name === "prisma-verify");
-    if (postgres && verification) {
-      const problem = await this.databaseReadiness.problem(postgres.container, verification.container);
-      if (problem) return { ...result("blocked", problem), remedy: "restart" as const };
-    }
+    const supported = checkClient && managed.watch.running && managed.client.running;
+    const problem = postgres && verification ? await this.databaseReadiness.problem(postgres.container, verification.container) : undefined;
+    // Changed inputs do not break what is running, so the web client still decides whether it is healthy.
+    if (problem && !(problem.kind === "outdated" && supported))
+      return result("blocked", problem.message, { remedy: "restart", ...(problem.kind === "unavailable" ? { transient: true } : {}) });
     if (!checkClient) return result("ready", "The existing containers and database prerequisite are ready.");
-    if (!managed.watch.running || !managed.client.running) return result("starting", "Waiting for the source watcher and web client to reconnect.", { progressing: true, waiting: "support" });
+    if (!supported) return result("starting", "Waiting for the source watcher and web client to reconnect.", { progressing: true, waiting: "support" });
     try {
       const response = await fetch(this.appUrl(), { signal: AbortSignal.timeout(1500), redirect: "manual" });
       await response.body?.cancel();
-      if (response.status >= 200 && response.status < 400) return result("ready", "Services are running and the web client is reachable. Authentication and application behavior require their own checks.");
+      if (response.status >= 200 && response.status < 400) return problem ? result("blocked", problem.message, { remedy: "restart", outdated: true }) : result("ready", "Services are running and the web client is reachable. Authentication and application behavior require their own checks.");
     } catch { /* A process can exist before binding its HTTP port. */ }
     return result("starting", "Containers started; waiting for the web client to answer HTTP requests.", { progressing: true, waiting: "support" });
   }
@@ -518,14 +536,22 @@ export class LocalEnvironment {
     if (readiness.state !== "ready") throw new LocalRuntimeConflict(readiness.message);
   }
 
-  async waitUntilReady(signal: AbortSignal, managed: () => { readonly watch: ManagedProcessView; readonly client: ManagedProcessView }, timeoutMs = 60_000): Promise<void> {
+  async waitUntilReady(signal: AbortSignal, managed: () => ManagedProcesses, timeoutMs = 60_000): Promise<void> {
     const deadline = Date.now() + Math.max(100, Math.min(120_000, timeoutMs));
+    let blockedSince: number | undefined;
     while (!signal.aborted) {
       const processes = managed();
       if (!processes.watch.running || !processes.client.running) throw new Error("A local support process stopped before readiness was confirmed. Inspect Source watch and Web client in Activity, then check again to reconnect. Containers and data are preserved.");
-      const state = await this.readiness(await this.services(), processes);
-      if (state.state === "ready") return;
-      if (state.state === "blocked") throw new Error(state.message);
+      const state = await this.services().then(services => this.readiness(services, processes)).catch((error: unknown): Readiness => {
+        if (error instanceof LocalRuntimeConflict && error.ownership) throw error;
+        return { state: "blocked", observedAt: new Date().toISOString(), transient: true, message: error instanceof Error ? error.message : "Could not read this checkout's local containers." };
+      });
+      // A file edited while starting is a change to apply later, not a failed start.
+      if (state.state === "ready" || state.outdated) return;
+      if (state.state === "blocked") {
+        blockedSince ??= Date.now();
+        if (!state.transient || Date.now() - blockedSince >= TRANSIENT_GRACE_MS) throw new Error(state.message);
+      } else blockedSince = undefined;
       if (Date.now() >= deadline) throw new Error(`${state.message} Startup is not confirmed. Services already started remain running; inspect their logs before restarting.`);
       await delay(500, undefined, { signal });
     }

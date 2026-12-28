@@ -1476,7 +1476,7 @@ export function Isometric() {
       {workflowInvocation ? <WorkflowInvokeDialog invocation={workflowInvocation}
         unavailable={!developmentReady || workflowInvocation.revision !== snapshot.revision
           ? "Development declarations changed. Close this dialog and reopen the workflow from the map."
-          : !runtime.ready ? "Run the local stack before invoking this workflow." : undefined}
+          : !runtime.ready ? runtime.outdated ? "Restart local runtime to apply changes before invoking this workflow." : "Run the local stack before invoking this workflow." : undefined}
         onClose={() => {
           setWorkflowInvocation(undefined);
           const previous = invocationReturnFocus.current;

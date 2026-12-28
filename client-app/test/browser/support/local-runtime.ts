@@ -1,7 +1,7 @@
 import type { JobView, LocalRunView, OperationRequest } from "../../../shared/deploy";
 import { NOW, dockerStatus, overview } from "./scenarios";
 import { inspectionStatus } from "./stack-inspection";
-import { LOCAL_DATABASE_PREPARATION_STEP } from "../../../shared/operations";
+import { LOCAL_START_STEPS } from "../../../shared/operations";
 import type { Route } from "@playwright/test";
 
 export const LOCAL_ACCOUNT = "123456789012";
@@ -57,7 +57,7 @@ export function installLocalRuntime(studio: FixtureStudio) {
     const job: JobView = { id: `fixture-local-runtime-${submitted.length}`, kind: request.kind, params: request.params,
       deployment: "browser-dev", title: request.kind === "local-stop" ? "Stop development" : "Start development against browser-dev",
       status: "running", startedAt: NOW, lastSeq: 0,
-      steps: [{ label: request.kind === "local-stop" ? "Stop containers" : LOCAL_DATABASE_PREPARATION_STEP, status: "running" }] };
+      steps: [{ label: request.kind === "local-stop" ? "Stop containers" : LOCAL_START_STEPS.containers, status: "running" }] };
     jobs.unshift(job);
     studio.reply("GET", `/api/operations/${job.id}/log`, log => log.fulfill({ json: { job: jobs.find(entry => entry.id === job.id), lines: [] } }));
     await route.fulfill({ json: job });

@@ -124,7 +124,7 @@ function ComposeCard({ motion, present }: { readonly motion: boolean; readonly p
 
   const scene: Scene = interrupt || runtime.phase === "stopping" ? "stopping"
     : intent || runtime.phase === "starting" ? "starting"
-    : runtime.active ? runtime.ready ? "running" : "attention" : "off";
+    : runtime.active ? runtime.ready || runtime.outdated ? "running" : "attention" : "off";
   const surfaced = scene !== "off";
   const checked = surfaced && scene !== "stopping";
   // The operation in flight, as this tab's job list knows it or as the checkout host reports it, so a
@@ -513,6 +513,10 @@ function ComposeCard({ motion, present }: { readonly motion: boolean; readonly p
       </div>
       <span id={descriptionId} className="sr-only">{statusLabel}. {blocked ? runtime.local?.ownershipConflict ?? runtime.blocker : "Starts or stops local development for this checkout. Starting uses the selected Development deployment. Empty local PostgreSQL storage is initialized automatically; existing storage is verified and migrations require review in Database. Progress and logs are in Activity."}</span>
       <span role="status" aria-live="polite" className="sr-only">{statusLabel}</span>
+      {runtime.outdated ? <button
+        type="button" aria-label="Restart local runtime" title={runtime.local?.readiness?.message}
+        className={buttonClasses({ variant: "link", size: "custom", className: "ml-auto min-h-6 shrink-0 px-2 text-caption text-map-compose" })}
+        onClick={() => void restart()}>Restart</button> : null}
       {runtime.local || runtime.problem || runtime.error ? <button
         ref={detailsTrigger} type="button" aria-label="Local runtime details" aria-haspopup="dialog" aria-expanded={help === "runtime"}
         aria-controls={help === "runtime" ? helpId : undefined}

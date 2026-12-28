@@ -472,12 +472,12 @@ development deployment. It is hidden before development stacks exist; an incompl
 observed deployment keeps it disabled with a prerequisite explained through **Details**.
 Turn it on: Studio verifies the exact development destination and its
 compatibility and exports its current outputs. **Generate source projections** runs
-before **Prepare local database**, which builds the database image and starts only PostgreSQL and its
-`prisma-verify` prerequisite. That service runs `db:prepare-local`: a proven empty local
-database is initialized from the saved contract, then storage is verified. Existing storage
-is only verified. Studio waits for preparation to finish before
-building and starting the other containers (`npm run dev:containers -- --detach`), then runs the source watch
-(`docker compose watch --no-up`) and web client for you. If Docker is stopped, the
+before **Start local application containers** (`npm run dev:containers -- --detach`), which builds the
+images and starts PostgreSQL first. Its `prisma-verify` prerequisite runs `db:prepare-local`: a proven
+empty local database is initialized from the saved contract, then storage is verified. Existing storage
+is only verified. The services that use the database start only after that succeeds. Studio starts the
+web client at the same time as the containers, and the source watch
+(`docker compose watch --no-up`) once they exist. If Docker is stopped, the
 toggle offers a separate **Start Docker Desktop** action; starting Docker leaves
 application startup for your next toggle activation.
 
@@ -486,11 +486,12 @@ container and client readiness checks pass. Every start regenerates root `.env`,
 local resource manifest and the development client environment from that verified
 deployment; authored inputs stay in `cdk-app/.env.dev`. A failed startup can leave
 containers running; the switch stays on with **Needs attention** until you turn it off,
-preserving containers and data. A running runtime also needs attention when a database
+preserving containers and data. A running runtime shows **Restart to apply changes** when the exported
+settings or a database
 input — `package.json` (scripts excepted), `package-lock.json`, `packages/database/package.json`,
 the Prisma config and its imports, the contract or migration history — changed after
-`prisma-verify` checked storage. Details names the changed files and offers **Restart runtime**,
-which rebuilds images and reverifies storage in one step. Containers built before files
+`prisma-verify` checked storage. Details names the changed files; **Restart** on the card
+rebuilds images and reverifies storage in one step. The application keeps working until then. Containers built before files
 were recorded individually show a generic message and also count root script edits. The
 runtime belongs to this checkout, so changing AWS profiles never silently retargets
 running services or changes their local readiness. The existing checkout operations host
@@ -582,9 +583,9 @@ apply migration packages, delete users or change Cognito.
 Unknown populated databases, pending migrations and schema drift block consumers while
 PostgreSQL stays available: open Studio **Database > Database status**, inspect Local
 PostgreSQL, and separately review the reported issue or authorize its pending migration.
-Activity's failed **Prepare local database** step offers **Review local database**, which
-opens Database status without inspecting or changing storage automatically; older
-**Verify local database** records retain the same recovery link. Startup reports the
+When the start fails on the database, Activity explains the storage recovery under the failed
+**Start local application containers** step, without inspecting or changing storage; records of
+the earlier **Prepare local database** and **Verify local database** steps keep it. Startup reports the
 database cause instead of only Compose's prerequisite wrapper. It never adopts, resets
 or signs an unknown populated database. Restart local compute after a reviewed database
 action. See [Database](DATABASE.md#local-database).
@@ -642,7 +643,7 @@ rebuild its images and rerun storage preparation. A valid older database needs a
 an older source checkout must use compatible storage or its own project/volume. Legal
 side branches do not block a unique route, while competing routes and physical drift
 require investigation. If PostgreSQL was restarted/recreated or database source/history
-changed after its last check, Studio shows **Needs attention** with a restart remedy even
+changed after its last check, Studio shows a restart remedy even
 when the application containers still answer health checks. See the
 [development database cases](DATABASE.md#development-with-teammates-and-branches).
 
@@ -754,7 +755,7 @@ when changing tasks or workflows.
 | Missing table/column | Check the selected database and reviewed migrations; generation alone changes no tables |
 | "A user already exists ... with a different Cognito identity" | The local row may predate the dev pool. Inspect users and their owned data before separately authorizing orphan cleanup; restarting compute never deletes them. See Database's cleanup consequences |
 | Google redirect fails on a LAN HTTP origin | Hosted UI needs HTTPS except loopback; use localhost or configured HTTPS |
-| Debian package signature failure during **Prepare local database** | Check Docker Desktop disk usage with `docker system df`. If storage is low, free unused build cache with `docker builder prune` and retry. If Docker has free space, check its VM clock. |
+| Debian package signature failure during **Start local application containers** | Check Docker Desktop disk usage with `docker system df`. If storage is low, free unused build cache with `docker builder prune` and retry. If Docker has free space, check its VM clock. |
 | Prisma config missing during image installation | Use the current node_modules/aws-studio/dev/Dockerfile, which defers root generation until its inputs exist |
 
 `docker compose watch --no-up` attaches Watch to an already current stack. A running
