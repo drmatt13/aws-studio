@@ -329,8 +329,11 @@ compatibility or rendered application UX.
 
 The **Schema** and **Client** tabs use a separate lightweight saved-source inventory;
 opening them does not start a deep check or import application modules. Schema reflects
-`client-app/src/api/generated/schema.graphql`. Client shows authored documents, resolved
-fragment selections, generated typed strings and actual recognized TanStack exports.
+`client-app/src/api/generated/schema.graphql`: the types that file declares, grouped by
+kind with the root types first. GraphQL's built-in scalars are not listed; an app's own
+scalars are. Search matches type, field and enum value names. Client shows authored
+documents, resolved fragment selections, generated typed strings and actual recognized
+TanStack exports.
 It shows key-factory source expressions rather than evaluating cache keys. Missing,
 dynamic, ambiguous and malformed evidence stays explicit. **Open in Explorer** copies an
 operation plus its transitive fragments. Explorer execution is a separate user action,

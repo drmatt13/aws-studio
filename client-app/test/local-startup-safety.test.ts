@@ -2,13 +2,13 @@ import { testProjectRoot } from "../../scripts/test-project";
 import assert from "./support/assert";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { readProjectCompose } from "aws-studio/compose-services";
 import { LocalEnvironment } from "../server/deploy/local";
 import { Tools } from "../server/deploy/process";
+import { listenOnFreePort } from "../server/loopback-port";
 import { databaseInputsDigest } from "aws-studio/database/studio-migrations";
 
 test("default Compose startup prepares local storage and cannot reach profiled migration or identity writers", () => {
@@ -26,9 +26,8 @@ test("readiness distinguishes process start, database failure and a reachable ap
   const root = mkdtempSync(path.join(os.tmpdir(), "studio-local-readiness-"));
   mkdirSync(path.join(root, "cdk-app"));
   const server = createServer((_request, response) => response.end("fixture client"));
-  server.listen(0, "127.0.0.1");
-  await new Promise<void>(resolve => server.once("listening", resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const port = await listenOnFreePort(server);
+  const url = `http://127.0.0.1:${port}`;
   writeFileSync(path.join(root, "cdk-app/.env.dev"), `LOCAL_DEV_URL=${url}\n`);
   const env = { ...process.env };
   const disabledServices = new Set<string>();
@@ -61,9 +60,8 @@ test("reachable Vite cannot establish readiness when required API or runner cont
   const root = mkdtempSync(path.join(os.tmpdir(), "studio-local-inventory-"));
   mkdirSync(path.join(root, "cdk-app"));
   const server = createServer((_request, response) => response.end("fixture Vite ready"));
-  server.listen(0, "127.0.0.1");
-  await new Promise<void>(resolve => server.once("listening", resolve));
-  writeFileSync(path.join(root, "cdk-app/.env.dev"), `LOCAL_DEV_URL=http://127.0.0.1:${(server.address() as AddressInfo).port}\n`);
+  const port = await listenOnFreePort(server);
+  writeFileSync(path.join(root, "cdk-app/.env.dev"), `LOCAL_DEV_URL=http://127.0.0.1:${port}\n`);
   const env = { ...process.env, COMPOSE_PROFILES: "identity-setup" };
   let configurationReadable = true;
   const local = new LocalEnvironment(root, new Tools(path.resolve(__dirname, "../.."), env), async spec => {

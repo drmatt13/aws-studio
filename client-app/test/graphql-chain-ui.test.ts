@@ -451,11 +451,11 @@ for (const status of ["stale", "checking"] as const) test(`${status} source allo
 
 test("Schema browses generated types and SDL without inventing Prisma mapping", async () => {
   mount(); await ui.screen.findByRole("heading", { name: "Schema" });
-  ui.fireEvent.click(ui.screen.getByRole("button", { name: "Project object" }));
+  ui.fireEvent.click(ui.within(ui.screen.getByRole("group", { name: "Objects" })).getByRole("button", { name: "Project" }));
   assert.ok(ui.screen.getByRole("region", { name: "Project fields" }));
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "SDL" }));
   assert.equal(ui.screen.getByLabelText("Project SDL").textContent, "type Project { id: ID! name: String! }");
-  ui.fireEvent.change(ui.screen.getByRole("searchbox", { name: "Find a type or field" }), { target: { value: "unmatched" } });
+  ui.fireEvent.change(ui.screen.getByRole("searchbox", { name: "Find a type, field or value" }), { target: { value: "unmatched" } });
   assert.ok(ui.screen.getByText("No types match “unmatched”."));
   assert.equal(ui.screen.queryByText("From Prisma"), null);
 });

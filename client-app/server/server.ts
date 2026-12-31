@@ -18,6 +18,7 @@ import { isGatewayOperation, readGatewayOperation } from "../shared/gateway-oper
 import { readWorkloadOperation } from "../shared/workload-operations";
 import { readIamPolicyEdit } from "../shared/permission-rules";
 import { apiGuard, hostGuard } from "./guards";
+import { listenOnFreePort } from "./loopback-port";
 import { developmentLogsRouter, type DevelopmentLogReadOwner } from "./development-logs";
 import { runLocalCustomResources } from "./custom-resources";
 import { runLocalWorkflow } from "./workflow-run";
@@ -235,11 +236,8 @@ export async function startServer(repositoryRoot: string, args: readonly string[
       catch (error) {
         // An explicit port is a contract with the caller. Only the default may move.
         if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || args.includes("--port") || process.env.STUDIO_PORT !== undefined || closing) throw error;
-        await listen(0);
-        const address = server.address();
-        if (!address || typeof address === "string") throw error;
-        process.stderr.write("Default Studio port is busy. Using port " + address.port + ".\n");
-        port = address.port;
+        port = await listenOnFreePort(server);
+        process.stderr.write("Default Studio port is busy. Using port " + port + ".\n");
       }
       if (closing) return;
       await configureServer(repositoryRoot, port, app, server, (cleanup) => cleanups.push(cleanup), () => closing, shutdown);

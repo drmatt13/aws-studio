@@ -73,7 +73,7 @@ function orphanFixture(studio: Fixture) {
     Object.assign(model, { resources: [...model.resources,
       { id: group, kind: "group", path: ["browserEnvironment"], absent: false },
       { id: "framework:local", kind: "group", path: ["Local development"], absent: false, frameworkInput: "local" },
-    ] });
+    ], ownership: { ...model.ownership, [group]: { managedBy: "developer", basis: "default" }, "framework:local": { managedBy: "framework", basis: "catalog" } } });
     for (const resource of model.resources.filter(resource => resource.deploymentFile)) {
       const file = resource.deploymentFile!;
       Object.assign(file, { entries: [...file.entries, { name, status: "configured", counterpart: "configured", sensitive: false, defaulted: false, targets: [] }] });
@@ -275,9 +275,9 @@ for (const width of [1440, 390]) test(`collapsed environment groups retain error
   const group = "resource:browserSettings";
   for (const model of Object.values(studio.response.snapshot.models)) {
     Object.assign(model, { resources: [...model.resources,
-      { id: group, kind: "group", path: ["browserSettings"], frameworkManaged: true, absent: false },
+      { id: group, kind: "group", path: ["browserSettings"], absent: false },
       { id: "resource:browserRequired", kind: "input", path: ["browserSettings", "required"], parent: group, fromEnv: requiredName, absent: false },
-    ] });
+    ], ownership: { ...model.ownership, [group]: { managedBy: "framework", basis: "declared" } } });
     Object.assign(model.resources.find(resource => resource.id === inputId)!, { parent: group });
     for (const resource of model.resources.filter(resource => resource.deploymentFile))
       Object.assign(resource.deploymentFile!.entries.find(entry => entry.name === requiredName)!, { targets: ["resource:browserRequired"] });

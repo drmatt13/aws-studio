@@ -3,12 +3,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, realpathSync } from "node:fs";
 import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
 import {
   ensurePrivateDirectory,
   openPrivateFileSync,
   writePrivateFileSync,
 } from "../../../cli/private-files";
-import { assertWindowsPrivatePath } from "../../../cli/windows-security";
+import {
+  assertWindowsPrivatePath,
+  replaceOpenWindowsFile,
+} from "../../../cli/windows-security";
 
 export function developmentLogRepositoryKey(root: string): string {
   let resolved = path.resolve(root);
@@ -136,6 +140,29 @@ export async function readLogFile(
     await handle.close();
   }
 }
+/** Windows refuses to rename over a file that a reader or scanner has open.
+ * Replace a shared one in place, and wait at most five seconds for an exclusive lock.
+ */
+async function replaceLogFile(from: string, to: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  for (let delay = 10; ; delay = Math.min(delay * 2, 100)) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      if (
+        process.platform !== "win32" ||
+        !["EPERM", "EACCES", "EBUSY"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        throw error;
+      // Startup recovery removes a leftover file with this kind of name.
+      if (replaceOpenWindowsFile(from, to, `${to}.${randomUUID()}.tmp`)) return;
+      if (Date.now() >= deadline) throw error;
+      await wait(delay);
+    }
+  }
+}
 export async function writeLogJson(
   file: string,
   value: unknown,
@@ -153,7 +180,7 @@ export async function writeLogJson(
   writePrivateFileSync(temporary, text);
   const identity = await assertLogFile(temporary, 16 * 1024 * 1024);
   try {
-    await rename(temporary, file);
+    await replaceLogFile(temporary, file);
     const published = await assertLogFile(file, 16 * 1024 * 1024);
     if (published.dev !== identity.dev || published.ino !== identity.ino)
       throw new Error("Development log metadata changed during publication.");

@@ -2,7 +2,7 @@ import assert from "./support/assert";
 import { test } from "node:test";
 import { CDK_ENVIRONMENT_ID, type InputRequirement } from "../shared/deployment-inputs";
 import type { Mode, ModeModel, ModelEdge, ModelResource } from "../shared/model";
-import { aggregateConnections, connectionHasSource, connectionMark, missingConnectionInput } from "../src/connections";
+import { aggregateConnections, connectionHasSource, connectionMark, missingConnectionInput, suppliesNothing } from "../src/connections";
 import { connectionIssues, presentConnectionHover } from "../src/connection-presentation";
 import { indexModel } from "../src/lookup";
 import { buildScene } from "../src/scene/build";
@@ -78,6 +78,37 @@ test("missing production values do not mark development wires; hovers retain the
   const row = hover.rows.find(row => row.label === "shared")!;
   assert.deepEqual(row.availability, { dev: true, prod: true });
   assert.ok(row.details.some(detail => detail.tone === "error" && detail.modes?.join() === "prod"));
+});
+
+/** The development supply wire whose inputs have these statuses, in `shared`, `devOnly` order. */
+function supplied(...statuses: readonly InputRequirement["status"][]) {
+  const { dev } = fixture();
+  const own = dev.edges.filter(edge => edge.from === "envfile:dev");
+  return aggregateConnections({ ...dev, edges: own.map((edge, at) => ({ ...edge, inputRequirement: { ...edge.inputRequirement!, status: statuses[at]! } })) })[0]!;
+}
+
+test("a CDK environment wire supplies nothing only when its file sets none of the inputs and none is missing", () => {
+  assert.equal(suppliesNothing(supplied("default", "default")), true, "defaults stand in for the whole group");
+  assert.equal(suppliesNothing(supplied("default", "optional")), true, "an optional omission is not a problem");
+  assert.equal(suppliesNothing(supplied("default", "configured")), false, "one written value is still supplied");
+  assert.equal(suppliesNothing(supplied("default", "missing")), false, "a missing required value keeps its own marker");
+  assert.equal(suppliesNothing(supplied("default", "unknown")), false, "an unreadable file proves nothing");
+  assert.equal(missingConnectionInput(supplied("default", "optional")), false, "it never counts as an error");
+});
+
+test("a selected entry answers for its own value, and its group for every entry", () => {
+  const connection = supplied("default", "configured");
+  assert.equal(suppliesNothing(connection, `${GROUP}.shared`), true);
+  assert.equal(suppliesNothing(connection, `${GROUP}.devOnly`), false);
+  assert.equal(suppliesNothing(connection, GROUP), false);
+  assert.equal(suppliesNothing(connection, CDK_ENVIRONMENT_ID), false, "a selection outside the wire's inputs reads the whole wire");
+});
+
+test("only the CDK environment's own wires can supply nothing", () => {
+  const { dev } = fixture();
+  const reader: ModelEdge = { id: "env:reader", from: "lambda:reader", to: `${GROUP}.shared`, relation: "env", label: "SHARED", provenance: "declared",
+    inputRequirement: { ...dev.edges[0]!.inputRequirement!, status: "default" } };
+  assert.equal(suppliesNothing(aggregateConnections({ ...dev, edges: [reader] })[0]!), false, "a default still reaches the workload that reads it");
 });
 
 test("one semantic supply retains a stable group id and distinct input destinations stay distinct", () => {

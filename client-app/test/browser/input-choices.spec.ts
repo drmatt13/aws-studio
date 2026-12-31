@@ -13,7 +13,8 @@ for (const width of [1440, 390]) for (const managed of [false, true]) test(`edit
     ...(!managed ? { default: "false" } : { frameworkInput: "deployment", parent: "framework:deployment", inputChoices: { source: { file, line: 1, column: 1, start: 0, end: 20 }, defaults: ["false"] } }),
   };
   for (const model of Object.values(studio.response.snapshot.models)) Object.assign(model, { resources: [...model.resources, structuredClone(resource),
-    ...(managed ? [{ id: "framework:deployment", kind: "group", path: ["Deployment settings"], absent: false, frameworkInput: "deployment" }] : [])] });
+    ...(managed ? [{ id: "framework:deployment", kind: "group", path: ["Deployment settings"], absent: false, frameworkInput: "deployment" }] : [])],
+    ownership: { ...model.ownership, [id]: managed ? { managedBy: "framework", basis: "catalog" } : { managedBy: "developer", basis: "default" } } });
   studio.reply("GET", "/api/resources/details", async route => route.fulfill({ json: { file: "cdk-app/.env.dev", inputFile: { exists: true, hash: "fixture-input-hash" }, configured: true, value: "private-browser-only" } }));
   let requested: ResourceIntent | undefined;
   studio.reply("POST", "/api/edits/batch/plan", async route => {

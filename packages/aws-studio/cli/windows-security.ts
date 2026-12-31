@@ -138,16 +138,66 @@ export function applyWindowsSecurityDescriptor(file: string, descriptor: string)
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error("Only regular unlinked files have replaceable Windows security descriptors.");
   // File.SetAccessControl re-derives inherited entries and marks the DACL
   // auto-inherited (D:AI), so the replacement would differ from the original.
-  // SetFileSecurityW writes the captured owner, group and DACL exactly.
+  // SetFileSecurityW writes the captured DACL exactly, but keeps an existing
+  // auto-inherited flag only when the request flag (0x100) accompanies it.
+  // Naming the owner or group needs WRITE_OWNER, which ownership alone does not
+  // grant on a file whose ACL allows only Modify. Name them only when they differ.
   powershell(`$file = ${literal(file)}; $expected = ${literal(descriptor)};
     if (-not ('StudioExactFileSecurity' -as [type])) { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class StudioExactFileSecurity { [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetFileSecurityW(string name, int information, byte[] descriptor); }' };
-    $raw = New-Object Security.AccessControl.RawSecurityDescriptor($expected);
-    $bytes = New-Object byte[] $raw.BinaryLength; $raw.GetBinaryForm($bytes, 0);
-    if (-not [StudioExactFileSecurity]::SetFileSecurityW($file, 7, $bytes)) { throw (New-Object ComponentModel.Win32Exception([Runtime.InteropServices.Marshal]::GetLastWin32Error())) };
     $sections = [Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Group;
+    $raw = New-Object Security.AccessControl.RawSecurityDescriptor($expected);
+    if (($raw.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInherited) -ne 0) { $raw.SetFlags($raw.ControlFlags -bor [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInheritRequired) };
+    $bytes = New-Object byte[] $raw.BinaryLength; $raw.GetBinaryForm($bytes, 0);
+    $current = [IO.File]::GetAccessControl($file); $information = 4;
+    if ($current.GetOwner([Security.Principal.SecurityIdentifier]) -ne $raw.Owner) { $information = $information -bor 1 };
+    if ($current.GetGroup([Security.Principal.SecurityIdentifier]) -ne $raw.Group) { $information = $information -bor 2 };
+    if (-not [StudioExactFileSecurity]::SetFileSecurityW($file, $information, $bytes)) { throw (New-Object ComponentModel.Win32Exception([Runtime.InteropServices.Marshal]::GetLastWin32Error())) };
     $actual = [IO.File]::GetAccessControl($file).GetSecurityDescriptorSddlForm($sections);
-    # Compare canonical SDDL: the same descriptor may be written with numeric or named rights.
-    if ($actual -ne $raw.GetSddlForm($sections)) { throw 'The replacement security descriptor differs from the original' }`);
+    # Read both the same way: the same descriptor may be written with numeric or
+    # named rights, and .NET sorts the entries of a canonical DACL.
+    $wanted = New-Object Security.AccessControl.FileSecurity; $wanted.SetSecurityDescriptorSddlForm($expected, $sections);
+    if ($actual -ne $wanted.GetSecurityDescriptorSddlForm($sections)) { throw 'The replacement security descriptor differs from the original' }`);
+}
+
+/**
+ * Replace a file that something else keeps open, where rename() is refused.
+ *
+ * A POSIX-semantics rename comes first. It swaps the name atomically and leaves
+ * other programs' handles on the old file. Windows still refuses it for a file the
+ * kernel holds, as it can for seconds after a write on a busy machine, and for a
+ * running program. Such a file can be moved but not overwritten, so it is then
+ * moved to `aside`, a new name on the same volume, and deleted there. `to` is
+ * missing between those two renames; if the second is refused, the original goes back.
+ * (ReplaceFileW does the same but merges the two files' access lists.)
+ * Directories and read-only or exclusively locked files are still refused.
+ * False when the replacement was refused or this is not Windows.
+ */
+export function replaceOpenWindowsFile(from: string, to: string, aside: string): boolean {
+  if (process.platform !== "win32") return false;
+  // DELETE | SYNCHRONIZE without following links, then FileRenameInfoEx (22)
+  // with FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS.
+  return runWindowsPowerShell(`${WINDOWS_POWERSHELL_PREAMBLE} if (-not ('StudioFileReplacement' -as [type])) { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; using System.Text; using Microsoft.Win32.SafeHandles; public static class StudioFileReplacement {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, byte[] information, int size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool MoveFileExW(string from, string to, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool DeleteFileW(string file);
+    public static bool Replace(string from, string to, string aside) {
+      using (SafeFileHandle file = CreateFileW(from, 0x00110000, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+        if (file.IsInvalid) return false;
+        byte[] name = Encoding.Unicode.GetBytes(to); int length = IntPtr.Size * 2, start = length + 4;
+        byte[] information = new byte[start + name.Length + 2]; information[0] = 3;
+        BitConverter.GetBytes(name.Length).CopyTo(information, length); name.CopyTo(information, start);
+        if (SetFileInformationByHandle(file, 22, information, information.Length)) return true;
+        if (Marshal.GetLastWin32Error() != 5) return false;
+      }
+      // Unlike an overwrite, a move would also succeed for these.
+      if ((System.IO.File.GetAttributes(to) & (System.IO.FileAttributes.ReadOnly | System.IO.FileAttributes.Directory)) != 0) return false;
+      if (!MoveFileExW(to, aside, 0)) return false;
+      if (MoveFileExW(from, to, 0)) { DeleteFileW(aside); return true; }
+      MoveFileExW(aside, to, 0);
+      return false;
+    }
+  }' }; [StudioFileReplacement]::Replace(${literal(path.resolve(from))}, ${literal(path.resolve(to))}, ${literal(path.resolve(aside))})`, 10_000) === "True";
 }
 
 /**

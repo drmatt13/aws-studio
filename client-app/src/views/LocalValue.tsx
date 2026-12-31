@@ -9,7 +9,7 @@ import { useStudio } from "../studio";
 import { openEnvironmentVariable } from "../environment-variable-link";
 import { EnvironmentValueControl } from "./EnvironmentValueControl";
 import { RequirementNotice } from "./InputRequirement";
-import { requirementIssue } from "../issues";
+import { requirementIssue, workloadReasons } from "../issues";
 import { InspectorSection } from "./InspectorUI";
 
 export function LocalValue({
@@ -75,16 +75,28 @@ export function LocalValue({
         details?.configured ? [name] : [],
       );
   };
-  const status = edit
-    ? "Unsaved change"
-    : usingDefault
-      ? "Using default"
-      : value.trim()
-        ? "Set locally"
-        : details?.configured
-          ? "Empty"
-          : "Not set";
-  const requiredMissing = resource.inputRequirement?.required && !value.trim() && !usingDefault;
+  const choices = secret ? undefined : resource.values;
+  // The variable's own line in CDK environment; the field above already names the variable.
+  const fileLink = (
+    <button
+      className={buttonClasses({ variant: "link", className: "wrap-anywhere" })}
+      title="Open this variable in CDK environment"
+      onClick={() => openEnvironmentVariable(select, mode, name)}
+    >
+      {file}
+    </button>
+  );
+  const fallback = <code className="text-inherit">{resource.default?.trim() ? resource.default : "blank"}</code>;
+  const unset = <>{details?.configured ? "Blank" : "Not set"} in {fileLink}</>;
+  // What supplies the value now: the file, the default or neither. An empty choice list already reads its default.
+  const status = edit ? "Unsaved change"
+    : usingDefault ? (choices && details?.inputFile?.exists !== false ? "Using default" : <>Default · {fallback}</>)
+    : value.trim() ? <>Set in {fileLink}</>
+    : unset;
+  const requirement = resource.inputRequirement;
+  const requiredMissing = requirement?.required && !value.trim() && !usingDefault;
+  const neededBy = requirement?.required && requirement.status !== "unknown" && !requirementIssue(requirement)
+    ? workloadReasons(requirement.reasons) : [];
   return (
     <InspectorSection
       title="Local value"
@@ -99,22 +111,6 @@ export function LocalValue({
         </span>
       }
     >
-      <code
-        className="mb-1 block text-caption wrap-anywhere"
-        data-slot="local-input-name"
-      >
-        {name}
-      </code>
-      <p className="mt-0 mb-3 text-caption text-graphite" data-slot="local-input-source">
-        Saves to{" "}
-        <button
-          className={buttonClasses({ variant: "link" })}
-          title="Open this variable in CDK environment"
-          onClick={() => openEnvironmentVariable(select, mode, name)}
-        >
-          {file}
-        </button>
-      </p>
       {resource.absent || model.stale ? (
         <p className="mt-0 mb-2 text-caption text-graphite">
           {resource.absent
@@ -149,7 +145,7 @@ export function LocalValue({
           >
             <span className={cx("size-1.5 flex-none rounded-full", edit ? "bg-dev-signal" : requiredMissing ? "bg-refuse-signal" : "bg-current")} aria-hidden />
             <span className="grid min-w-0" data-slot="inspector-status-copy">
-              <span className="[grid-area:1/1] aria-hidden:invisible" aria-hidden={otherChanges}>
+              <span className="[grid-area:1/1] wrap-anywhere aria-hidden:invisible" aria-hidden={otherChanges}>
                 {status}
               </span>
               <span className="[grid-area:1/1] aria-hidden:invisible" aria-hidden={!otherChanges}>
@@ -171,7 +167,7 @@ export function LocalValue({
             </div>
           ) : (
             <>
-              {resource.values && !secret ? (
+              {choices ? (
                 <Select
                   controlSize="panel"
                 className="w-full"
@@ -185,10 +181,10 @@ export function LocalValue({
                   <option value="">
                     {hasDefault ? `Use default · ${resource.default}` : "No local value"}
                   </option>
-                  {value && !resource.values.includes(value) ? (
+                  {value && !choices.includes(value) ? (
                     <option value={value}>{value} (current)</option>
                   ) : null}
-                  {resource.values.map((option) => (
+                  {choices.map((option) => (
                     <option key={option}>{option}</option>
                   ))}
                 </Select>
@@ -204,7 +200,7 @@ export function LocalValue({
                   describedBy={help}
                   placeholder={
                     hasDefault
-                      ? "Blank uses the default"
+                      ? "Enter a value to override the default…"
                       : secret
                         ? "Enter a secret value…"
                         : "Enter a local value…"
@@ -212,10 +208,42 @@ export function LocalValue({
                   onChange={update}
                 />
               )}
-              <div
-                className="mt-2 flex flex-wrap items-center justify-between gap-2 empty:hidden"
-                data-slot="local-input-actions"
-              >
+            </>
+          )}
+          <div
+            className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 has-[>[data-slot=local-input-help]:empty:only-child]:hidden"
+            data-slot="local-input-support"
+          >
+            <div
+              id={help}
+              className="grid min-w-0 flex-[1_1_10rem] gap-1 text-caption text-graphite wrap-anywhere"
+              data-slot="local-input-help"
+            >
+              {hasDefault && value.trim() ? (
+                <p className="m-0">Overrides default {fallback}</p>
+              ) : usingDefault && edit ? (
+                <p className="m-0">The default {fallback} will apply.</p>
+              ) : usingDefault && details.inputFile?.exists ? (
+                <p className="m-0">{unset}</p>
+              ) : requiredMissing ? (
+                <p className="m-0">A non-blank value is required.</p>
+              ) : null}
+              {edit ? (
+                <p className="m-0">Review Changes to save this to {fileLink}. Nothing is deployed.</p>
+              ) : null}
+              {secret ? (
+                <p className="m-0">Masked by default. Saved only in this local file.</p>
+              ) : null}
+              {!details.inputFile ? (
+                <p className="m-0">Restart Studio to enable inline value editing.</p>
+              ) : null}
+              {/* Required itself is a checkbox under Input behavior; only what else needs the value is said here. */}
+              {neededBy.map((reason) => (
+                <p className="m-0" key={reason}>{reason}</p>
+              ))}
+            </div>
+            {details.inputFile?.exists !== false && (value !== "" || edit) ? (
+              <div className="flex flex-none flex-wrap gap-x-3" data-slot="local-input-actions">
                 {value !== "" ? (
                   <button
                     className={cx(
@@ -241,34 +269,11 @@ export function LocalValue({
                   </button>
                 ) : null}
               </div>
-            </>
-          )}
-          <div
-            id={help}
-            className="mt-2 grid gap-2 text-caption text-graphite wrap-anywhere empty:hidden"
-            data-slot="local-input-help"
-          >
-            {/* The status line already says Empty or Not set, and an empty value select already reads "Use default · value". */}
-            {hasDefault && !(resource.values && !secret && value === "") ? (
-              <p className="m-0">
-                Default: <code className="text-inherit">{resource.default}</code>
-              </p>
-            ) : requiredMissing ? (
-              <p className="m-0">A non-blank value is required.</p>
-            ) : null}
-            {edit ? (
-              <p className="m-0">Review Changes to save this value. Nothing is deployed.</p>
-            ) : null}
-            {secret ? (
-              <p className="m-0">Masked by default. Saved only in this local file.</p>
-            ) : null}
-            {!details.inputFile ? (
-              <p className="m-0">Restart Studio to enable inline value editing.</p>
             ) : null}
           </div>
-          {/* A missing value is the header's issue notice; here only a met requirement is noted. */}
-          {!edit && !requirementIssue(resource.inputRequirement) ? (
-            <RequirementNotice requirement={resource.inputRequirement} />
+          {/* A missing value is the header's issue notice; one that could not be checked says so here. */}
+          {!edit && requirement?.status === "unknown" ? (
+            <RequirementNotice requirement={requirement} />
           ) : null}
           {pending?.error ? (
             <p className="mt-0 mb-2 text-refuse wrap-anywhere text-caption" role="alert">

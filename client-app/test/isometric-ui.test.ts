@@ -24,8 +24,8 @@ import { NODE_CAPTION, NODE_DEPLOYMENT_TAG, SUBNET_LABEL, nodeCaptionPresentatio
 import { project } from "../src/scene/iso";
 import { insidePolygon, pickEntity, pickIsland } from "../src/scene/picking";
 import { islandDrawOrder, islandSlabs } from "../src/scene/slabs";
-import { connectionHoverEase, EDGE_HOVER_DURATION, offLens } from "../src/scene/connections";
-import { connectionMark, missingConnectionInput } from "../src/connections";
+import { connectionHoverEase, EDGE_ALPHA, EDGE_HOVER_DURATION, offLens } from "../src/scene/connections";
+import { connectionMark, missingConnectionInput, suppliesNothing } from "../src/connections";
 import { CDK_ENVIRONMENT_ID } from "../shared/deployment-inputs";
 import { gatewaysOf } from "../shared/gateways";
 import { connectionDescriptionId } from "../shared/descriptions";
@@ -2345,8 +2345,11 @@ test("every connection shares opacity and thickness across provenance, relations
       const scene = { ...source, edges: [edge] };
       renderer.setScene(scene);
       const outside = offLens(edge, nodes.get(edge.from), nodes.get(edge.to));
-      const missing = missingConnectionInput(edge);
-      const color = missing && edge.category === "inputs" ? MAP_LOOK.dark.wire.marker.stroke[connectionMark(edge)!] : edge.style.color;
+      const missing = missingConnectionInput(edge), idle = suppliesNothing(edge);
+      const color = missing && edge.category === "inputs" ? MAP_LOOK.dark.wire.marker.stroke[connectionMark(edge)!]
+        : idle ? MAP_LOOK.dark.wire.marker.stroke.unset : edge.style.color;
+      // A wire that supplies nothing never lights to full strength.
+      const lit = idle ? EDGE_ALPHA.idle : 0.95;
       const prefix = `rgba(${hexRgb(color).join(", ")}, `;
       for (const zoom of [0.2, 1]) {
         const state: RenderState = { camera: { ...connectionMidpoint(scene.routes[edge.id]!.points), zoom },
@@ -2356,10 +2359,10 @@ test("every connection shares opacity and thickness across provenance, relations
         });
         const cases: { name: string; overrides: Partial<RenderState>; alpha: number; lit: boolean }[] = [
           { name: "idle", overrides: {}, alpha: (missing ? 0.9 : 0.3) * (outside ? 0.25 : 1), lit: false },
-          { name: "hovered", overrides: { hoveredEdge: edge.id }, alpha: 0.95, lit: true },
-          { name: "selected", overrides: { selected: edge.id, focus: landscapeFocus(scene, edge.id) }, alpha: 0.95, lit: true },
+          { name: "hovered", overrides: { hoveredEdge: edge.id }, alpha: lit, lit: true },
+          { name: "selected", overrides: { selected: edge.id, focus: landscapeFocus(scene, edge.id) }, alpha: lit, lit: true },
           { name: "unrelated selection", overrides: { selected: "unrelated", focus: landscapeFocus(scene, "unrelated") }, alpha: missing ? 0.35 * (outside ? 0.25 : 1) : 0.06, lit: false },
-          { name: "search match", overrides: { focus: search(true) }, alpha: edge.otherLens ? 0.025 : 0.95, lit: !edge.otherLens },
+          { name: "search match", overrides: { focus: search(true) }, alpha: edge.otherLens ? 0.025 : lit, lit: !edge.otherLens },
           { name: "search miss", overrides: { focus: search(false) }, alpha: 0.025, lit: false },
         ];
         for (const check of cases) {
@@ -2469,6 +2472,35 @@ test("a lit dashed connection's dashes travel with the flow, and stand still wit
   const stillPeriod = 9 / 0.5;
   assert.ok(Math.abs(((((until + still.stroke.dashOffset) % stillPeriod) + stillPeriod) % stillPeriod) - 5 / 0.5) < 1e-6, "the last dash ends at the head");
   assert.equal(still.frame.animating, false);
+  renderer.dispose();
+});
+
+test("a CDK environment wire that supplies nothing is gray, faded and still, without a marker", () => {
+  const source = buildScene(response.snapshot.models.dev, { layoutModels: Object.values(response.snapshot.models) });
+  const bundle = source.edges.find(edge => edge.from === CDK_ENVIRONMENT_ID && !edge.otherLens && edge.members.filter(member => member.models.dev).length > 1)!;
+  assert.ok(bundle);
+  const own = bundle.members.filter(member => member.models.dev);
+  // The first entry is written in the file; every other one falls back to its default.
+  const members = own.map((member, at) => ({ ...member, models: { dev: { ...member.models.dev!, inputRequirement: {
+    resource: member.edge.to, name: member.edge.label, mode: "dev" as const, file: "cdk-app/.env.dev", required: true, status: at ? "default" as const : "configured" as const, reasons: [],
+  } } } }));
+  const edge = { ...bundle, members }, scene = { ...source, edges: [edge] };
+  const renderer = new SceneRenderer(document.createElement("canvas"));
+  const viewport = { width: 1920, height: 1000 };
+  const paint = (drawn: typeof scene, entry: string) => {
+    renderer.setScene(drawn);
+    pathStrokes.length = 0;
+    const frame = renderer.render({ camera: { ...connectionMidpoint(scene.routes[edge.id]!.points), zoom: 0.5 }, viewport, dpr: 1, time: 1, motion: true,
+      selected: edge.to, entry, focus: landscapeFocus(drawn, edge.to) });
+    const gray = `rgba(${hexRgb(MAP_LOOK.dark.wire.marker.stroke.unset).join(", ")}, ${EDGE_ALPHA.idle})`;
+    return { animating: frame.animating, gray: pathStrokes.some(stroke => stroke.color === gray && Math.abs(stroke.width - 2.2 / 0.5) < 1e-9),
+      marker: pathStrokes.some(stroke => stroke.color === MAP_LOOK.dark.wire.marker.stroke.unset) };
+  };
+  assert.deepEqual(paint(scene, edge.to), { animating: true, gray: false, marker: false }, "the group's wire moves while the file sets any entry");
+  assert.deepEqual(paint(scene, members[1]!.edge.to), { animating: false, gray: true, marker: false }, "an entry on its default shows its own quiet wire");
+  assert.deepEqual(paint(scene, members[0]!.edge.to), { animating: true, gray: false, marker: false }, "the written entry still moves");
+  const defaults = { ...scene, edges: [{ ...edge, members: members.slice(1) }] };
+  assert.deepEqual(paint(defaults, edge.to), { animating: false, gray: true, marker: false }, "a group on its defaults is quiet as a whole");
   renderer.dispose();
 });
 

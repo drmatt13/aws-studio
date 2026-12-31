@@ -292,6 +292,12 @@ A [run-once function](../FRAMEWORK.md#custom-resource-lambdas) (`trigger: "manua
 **Run** button instead, in its hover card and in the panel's **Run once** section. One click runs it, with no
 confirmation; further clicks are ignored until that run finishes. The batch buttons never include run-once functions.
 
+A run of one function shows its logs below the result: what the function printed, live while it runs, then
+the error if it failed and how long it took. They stay with the result when the card closes and opens again,
+until the next run or a change to the declarations. **Copy** takes all the lines shown. A run of several
+functions lists each outcome only. The hover card keeps its side of the pointer as the logs arrive
+(`pointerTooltipSide` in `ResourceTooltip.tsx`), so it cannot move away and close.
+
 ### Invoke a workflow
 
 When the local runtime is running, hover over a locally enabled workflow in the
@@ -613,7 +619,9 @@ been removed; the renderer has one visual style.
      category style.
 
    A missing required input is red, with an X marker. The CDK environment's own supply wire is
-   gray instead: it leads back to where the value can be set. Its separate permission connection
+   gray instead: it leads back to where the value can be set. Where the file sets nothing and
+   nothing needs it to, because defaults or optional inputs cover the gap, that wire is gray,
+   faded and still with no marker. Its separate permission connection
    keeps the source icon's colour and solid style.
    Declared, derived and source-discovered edges have equal strength in the same visual state.
    Hovers retain concise purpose details and an optional IAM action/helper note, without

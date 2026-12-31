@@ -141,7 +141,7 @@ function missingValueIssue(resource: ModelResource, resources?: Iterable<ModelRe
 }
 
 /** Why this workload needs a value: not the declaration's own policy, and not a sentence a longer one opens with. */
-const workloadReasons = (reasons: readonly string[]): readonly string[] =>
+export const workloadReasons = (reasons: readonly string[]): readonly string[] =>
   reasons.filter(reason => reason !== DECLARED_REQUIRED && !reasons.some(other => other !== reason && other.startsWith(reason)));
 
 /** Missing source artifacts, and the framework's own validation messages that name this workload. */

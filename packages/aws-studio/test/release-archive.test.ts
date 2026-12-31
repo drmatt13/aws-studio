@@ -17,14 +17,16 @@ test("the offline release archive contains the public runtime, verifier and appl
   const source = JSON.parse(readFileSync(path.join(workspace, "package.json"), "utf8"));
   const { version } = source;
   const archive = path.join(destination, `aws-studio-${version}.tgz`);
-  const list = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).trim().split(/\r?\n/);
+  // GNU tar reads "C:" in an archive path as a remote host, so name the archive relative to its folder.
+  const packed = path.basename(archive);
+  const list = execFileSync("tar", ["-tzf", packed], { cwd: destination, encoding: "utf8" }).trim().split(/\r?\n/);
   assert.ok(list.every(entry => entry.startsWith("package/") && !entry.split("/").includes("..")));
   const contents = new Set(list.map(entry => entry.slice("package/".length)));
   const reported = JSON.parse(output.trim().split(/\r?\n/).at(-1)!);
   assert.equal(reported.archive, archive);
   assert.equal(reported.files, contents.size);
   assert.match(reported.integrity, /^sha512-/);
-  execFileSync("tar", ["-xzf", archive, "-C", destination]);
+  execFileSync("tar", ["-xzf", packed], { cwd: destination });
   const modules = path.join(destination, "node_modules");
   mkdirSync(modules);
   const installed = path.join(modules, "aws-studio");

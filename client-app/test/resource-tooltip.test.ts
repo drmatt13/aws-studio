@@ -1,6 +1,6 @@
 import assert from "./support/assert";
 import test from "node:test";
-import { canvasTooltipViewport, pointerTooltipPlacement, resourceTooltipPlacement, tooltipContentSize } from "../src/views/ResourceTooltip";
+import { canvasTooltipViewport, pointerTooltipPlacement, pointerTooltipSide, resourceTooltipPlacement, tooltipContentSize } from "../src/views/ResourceTooltip";
 
 test("resource previews sit beside desktop rows and stay within the visible window", () => {
   const viewport = { left: 0, top: 0, width: 1440, height: 900 };
@@ -78,4 +78,20 @@ test("map bounds intersect the visual viewport in local coordinates, including z
   assert.deepEqual(canvasTooltipViewport(host, { left: 240, top: 320, width: 400, height: 360 }), { left: 140, top: 120, width: 400, height: 360 });
   assert.deepEqual(canvasTooltipViewport(host, { left: 0, top: 0, width: 40, height: 80 }), { left: 0, top: 0, width: 0, height: 0 });
   assert.deepEqual(canvasTooltipViewport(host, { left: 1000, top: 900, width: 400, height: 360 }), { left: 800, top: 600, width: 0, height: 0 });
+});
+
+test("an open card that grows keeps its side, so the pointer inside it stays inside", () => {
+  const viewport = { left: 0, top: 0, width: 1440, height: 900 };
+  for (const y of [120, 560, 700, 860]) {
+    const point = { x: 600, y }, card = { width: 400, height: 180 };
+    const side = pointerTooltipSide(point, card, viewport);
+    const before = pointerTooltipPlacement(point, card, viewport, side);
+    assert.deepEqual(before, pointerTooltipPlacement(point, card, viewport), "opening is unchanged");
+    for (const height of [320, 460, 1200]) {
+      const after = pointerTooltipPlacement(point, { ...card, height }, viewport, side);
+      assert.equal(after.left, before.left);
+      assert.ok(after.top <= before.top && after.top + Math.min(height, after.maxHeight) >= before.top + card.height, `${y}/${height} covers the old card`);
+      assert.ok(after.top >= 8 && after.top + Math.min(height, after.maxHeight) <= 892);
+    }
+  }
 });

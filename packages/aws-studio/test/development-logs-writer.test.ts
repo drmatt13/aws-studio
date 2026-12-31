@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { realpathSync } from "node:fs";
-import {
+import fs, {
   appendFile,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rm,
@@ -23,6 +24,7 @@ import { sanitizeDevelopmentObservation } from "../src/development-logs/context"
 import type { DevelopmentLogControl } from "../src/development-logs/contract";
 import { CombinedDevelopmentLogReader } from "../src/local/development-logs/combined-reader";
 import { ensurePrivateDirectory } from "../cli/private-files";
+import { writeLogJson } from "../src/local/development-logs/files";
 
 const producer = randomUUID();
 const control = (time = Date.now()): DevelopmentLogControl => ({
@@ -480,6 +482,83 @@ test("combined reader validates startup cursors before transitioning and exposes
   } finally {
     await bootstrap.close();
     await main.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("published log metadata replaces a file that another handle keeps open", async () => {
+  const directory = await temporary(),
+    file = path.join(directory, "index.json");
+  try {
+    ensurePrivateDirectory(directory);
+    await writeLogJson(file, { version: "old" });
+    const held = await open(file, "r");
+    try {
+      await writeLogJson(file, { version: "new" });
+      assert.equal(await readFile(file, "utf8"), '{"version":"new"}');
+      assert.equal(await held.readFile("utf8"), '{"version":"old"}');
+    } finally {
+      await held.close();
+    }
+    assert.deepEqual(await readdir(directory), ["index.json"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test(
+  "published log metadata waits for a brief exclusive Windows lock",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const directory = await temporary(),
+      file = path.join(directory, "index.json");
+    try {
+      ensurePrivateDirectory(directory);
+      await writeLogJson(file, { version: "old" });
+      const lock = spawn(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$f = [IO.File]::Open($env:LOCKED_LOG, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); [Threading.Thread]::Sleep(700); $f.Dispose()",
+        ],
+        {
+          env: { ...process.env, LOCKED_LOG: file },
+          stdio: ["ignore", "pipe", "inherit"],
+          windowsHide: true,
+        },
+      );
+      const exited = once(lock, "exit");
+      await once(lock.stdout!, "data");
+      await writeLogJson(file, { version: "new" });
+      assert.equal(await readFile(file, "utf8"), '{"version":"new"}');
+      await exited;
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a log publication that cannot be retried fails at once without a leftover file", async (context) => {
+  const directory = await temporary(),
+    file = path.join(directory, "index.json");
+  try {
+    ensurePrivateDirectory(directory);
+    await writeLogJson(file, { version: "old" });
+    const failure = Object.assign(new Error("disk failure"), { code: "EIO" });
+    const failed = context.mock.method(fs, "rename", async () => {
+      throw failure;
+    });
+    await assert.rejects(
+      writeLogJson(file, { version: "new" }),
+      (error) => error === failure,
+    );
+    assert.equal(failed.mock.callCount(), 1);
+    assert.equal(await readFile(file, "utf8"), '{"version":"old"}');
+    assert.deepEqual(await readdir(directory), ["index.json"]);
+  } finally {
+    context.mock.restoreAll();
     await rm(directory, { recursive: true, force: true });
   }
 });

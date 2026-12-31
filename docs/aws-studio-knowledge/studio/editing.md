@@ -455,6 +455,14 @@ Atomic source replacement preserves Unix ownership/modes and Windows owner/group
 rejects linked files, and rechecks bytes and file identity immediately before rename.
 Temporary source bytes are private until the original permissions are restored.
 
+Windows refuses that rename while anything else has the file open. `replaceOpenWindowsFile`
+in [windows-security.ts](../../../packages/aws-studio/cli/windows-security.ts) then tries a
+POSIX-semantics rename, which is still atomic. Windows refuses that too for a file its kernel
+is holding, which can last seconds after a write on a busy machine. Only then is the original
+moved into the private scratch folder before the rename, so the file is briefly missing; if
+the rename is refused, the original goes back. Read-only and exclusively locked files are
+still refused, and Studio checks bytes and file identity again before every attempt.
+
 **Multi-file apply is not a crash-atomic filesystem transaction.** On caught failure it restores written files in reverse only while they still equal its own written contents. Concurrent edits are preserved and can produce `unconfirmed`; inspect those files. Saved-source history belongs to Git. Source-edit undo/redo APIs and in-memory history are removed. Server restart loses in-memory reviews. [journal.ts](../../../client-app/server/edits/journal.ts) writes a private fsynced write-ahead source record before batch/resource multi-file writes. An exclusive checkout lock spans writes and post-write verification; competing Studio processes cannot begin another journaled transaction. Begin never reclaims a stale lock. Restart exposes dead-owner records (including a lock acquired before journaling) through Source recovery. Typed Restore source restores matching bytes and preserves later edits; typed Keep current source completes recovery only after current-source revalidation and a fingerprint check. A separate exclusive recovery lock serializes explicit recovery. A shared active registry excludes in-flight transactions across service instances and rejects recovery against them. Record/root/path/symlink validation applies on reads as well as writes. Corrupt metadata or an interrupted recovery lock requires explicit inspection while snapshots remain inspectable and source writes remain blocked. Environment values and database operations have separate service boundaries. Revision/hash checks do not eliminate every external-editor race between a check and rename; editors outside Studio do not honor its lock.
 
 The single-edit API and resource editor follow the same expected-contents write guard during recovery.

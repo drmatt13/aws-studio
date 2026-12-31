@@ -35,6 +35,9 @@ function cleanupOwned(pids: readonly number[]) {
   for (const pid of pids) if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* Already exited. */ } }
 }
 
+// Windows can refuse for a moment to delete files that a killed process had open.
+const removeAfterKill = (checkout: string) => rmSync(checkout, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+
 test("disposing an active command settles it, stops its descendants and refuses future work", async () => {
   const checkout = fixture(), marker = hold(checkout), runner = new CommandRunner(checkout);
   const unrelated = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
@@ -55,7 +58,7 @@ test("disposing an active command settles it, stops its descendants and refuses 
     assert.equal(alive(unrelated.pid!), true, "shutdown must preserve unrelated processes");
     await assert.rejects(runner.run("framework:generate", true), { status: 503 });
   } finally {
-    await runner.dispose(); cleanupOwned(pids); unrelated.kill("SIGKILL"); rmSync(checkout, { recursive: true, force: true });
+    await runner.dispose(); cleanupOwned(pids); unrelated.kill("SIGKILL"); removeAfterKill(checkout);
   }
 });
 
@@ -127,7 +130,7 @@ test("a command is tethered to its owner even when that owner is killed outright
     const exited = new Promise(resolve => owner.once("exit", resolve)); owner.kill("SIGKILL"); await exited;
     await until(() => pids.every(pid => !alive(pid)));
     assert.equal(existsSync(path.join(checkout, "second-step")), false);
-  } finally { owner.kill("SIGKILL"); cleanupOwned(pids); rmSync(checkout, { recursive: true, force: true }); }
+  } finally { owner.kill("SIGKILL"); cleanupOwned(pids); removeAfterKill(checkout); }
 });
 
 test("shutdown between successful steps cannot report a completed check", async () => {

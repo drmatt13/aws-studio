@@ -4,7 +4,7 @@ import path from "node:path";
 import ts from "typescript";
 import {
   astFromValue, buildASTSchema, getLocation, isEnumType, isInputObjectType, isInterfaceType, isObjectType,
-  isScalarType, isUnionType, lexicographicSortSchema, parse, print, printType, Source, visit,
+  isScalarType, isSpecifiedScalarType, isUnionType, lexicographicSortSchema, parse, print, printType, Source, visit,
   type DefinitionNode, type FragmentDefinitionNode, type GraphQLArgument as SchemaArgument,
   type GraphQLInputField, type GraphQLNamedType, type OperationDefinitionNode, type SelectionSetNode,
 } from "graphql";
@@ -113,7 +113,8 @@ function schemaInventory(text: string | null, diagnostics: WorkspaceDiagnostic[]
     const schema = lexicographicSortSchema(buildASTSchema(parse(text)));
     return { status: "available", file: SCHEMA, sdl: text, diagnostics,
       roots: { query: schema.getQueryType()?.name ?? null, mutation: schema.getMutationType()?.name ?? null, subscription: schema.getSubscriptionType()?.name ?? null },
-      types: sorted(Object.values(schema.getTypeMap()).filter(type => !type.name.startsWith("__")).map(schemaType)) };
+      // graphql-js adds introspection types and the built-in scalars to every type map; the saved file declares neither.
+      types: sorted(Object.values(schema.getTypeMap()).filter(type => !type.name.startsWith("__") && !isSpecifiedScalarType(type)).map(schemaType)) };
   } catch { return { ...empty, status: "invalid", diagnostics: [...diagnostics, issue("SCHEMA_INVALID", "The generated schema cannot be parsed or its type references are invalid. Run npm run codegen after fixing the schema.", SCHEMA)] }; }
 }
 function unwrap(node: ts.Expression): ts.Expression {
