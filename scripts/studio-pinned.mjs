@@ -48,7 +48,8 @@ export function pinnedStudio(root = platformRoot) {
       const options = { cwd: root, stdio: "inherit", windowsHide: true };
       execFileSync(process.execPath, ["--import", "tsx", "scripts/pack-studio.ts", stage, source], options);
       const version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
-      execFileSync("tar", ["-xzf", path.join(stage, `aws-studio-${version}-distribution.tar.gz`), "-C", stage], options);
+      // GNU tar reads "C:" in an archive path as a remote host, so name the archive relative to its folder.
+      execFileSync("tar", ["-xzf", `aws-studio-${version}-distribution.tar.gz`], { ...options, cwd: stage });
       if (studioBuildKey(root) !== key) throw new Error("Studio source changed while building. Run studio:pinned again.");
       if (!existsSync(target)) renameSync(stage, target);
     } finally {

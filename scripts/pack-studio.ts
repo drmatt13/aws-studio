@@ -154,7 +154,8 @@ try {
   }
   mkdirSync(destination, { recursive: true });
   const archived = path.join(stage, packedName);
-  execFileSync("tar", ["-czf", archived, "-C", stage, "aws-studio"], { env: { ...process.env, COPYFILE_DISABLE: "1" }, windowsHide: true });
+  // GNU tar reads "C:" in an archive path as a remote host, so name the archive relative to its folder.
+  execFileSync("tar", ["-czf", packedName, "aws-studio"], { cwd: stage, env: { ...process.env, COPYFILE_DISABLE: "1" }, windowsHide: true });
   copyFileSync(archived, path.join(destination, packedName), constants.COPYFILE_EXCL);
   console.log(JSON.stringify({ archive: path.join(destination, packedName), studio: release.version, framework: release.frameworkVersion, frameworkIntegrity: framework.integrity, runtime: release.runtime }));
 } finally {

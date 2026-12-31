@@ -56,6 +56,14 @@ test("schema inventory exposes saved types, roots, descriptions, arguments, inpu
   assert.ok(value.schema.types.every(type => !type.name.startsWith("__")));
 });
 
+test("schema inventory lists the types the saved schema declares, not GraphQL's built-in scalars", () => {
+  const root = fixture();
+  put(root, SCHEMA, `scalar JSON
+type Reading { id: ID! label: String! count: Int! ratio: Float! live: Boolean! payload: JSON! }
+type Query { readings: [Reading!]! }`);
+  assert.deepEqual(readGraphQLWorkspace(root).schema.types.map(type => type.name), ["JSON", "Query", "Reading"]);
+});
+
 test("documents resolve transitive fragments and actual selected paths without executing authored/generated source", () => {
   const value = readGraphQLWorkspace(fixture());
   assert.equal(value.client.status, "available"); assert.equal(value.client.documents.length, 3);

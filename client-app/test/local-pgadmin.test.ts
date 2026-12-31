@@ -1,12 +1,12 @@
 import assert from "./support/assert";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { LocalEnvironment } from "../server/deploy/local";
 import { Tools, type Runner } from "../server/deploy/process";
+import { listenOnFreePort } from "../server/loopback-port";
 
 const ids = { api: "a".repeat(12), postgres: "b".repeat(12), pgadmin: "c".repeat(12) };
 
@@ -22,8 +22,7 @@ async function fixture(options: { readonly unready?: number; readonly pgadmin?: 
     response.statusCode = unready-- > 0 ? 503 : 200;
     response.end("PING");
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as AddressInfo).port;
+  const port = await listenOnFreePort(server);
   const states: Record<keyof typeof ids, string | undefined> = { api: "running", postgres: "running", pgadmin: options.pgadmin };
   const calls: string[][] = [];
   const f = {

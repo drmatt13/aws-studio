@@ -223,7 +223,7 @@ for (const elsewhere of [false, true]) test(`regenerating from the header ${else
   const header = page.locator('[data-ui="graphql-chain"]');
   await header.getByRole("button", { name: "Regenerate GraphQL", exact: true }).press("Enter");
   await expect(header.getByRole("button", { name: "Regenerating GraphQL…", exact: true })).toHaveAttribute("data-variant", "primary");
-  const search = page.getByPlaceholder("Find a type or field");
+  const search = page.getByPlaceholder("Find a type, field or value");
   if (elsewhere) await search.focus();
   release();
   await expect(header.getByText("All stages approved. Saved source and independent checks agree.")).toBeVisible();

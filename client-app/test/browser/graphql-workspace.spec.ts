@@ -11,7 +11,7 @@ for (const width of [1440, 390]) test(`GraphQL tabs browse source and prepare an
   const tabs = page.getByRole("navigation", { name: "GraphQL sections", exact: true });
   await expect(tabs.getByRole("link", { name: "Schema", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.locator('[data-chain-link="prisma-pothos"]')).toHaveAttribute("aria-current", "step");
-  await page.getByRole("button", { name: "Project object", exact: true }).click();
+  await page.getByRole("group", { name: "Objects", exact: true }).getByRole("button", { name: "Project", exact: true }).click();
   await expect(page.getByRole("region", { name: "Project fields", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "SDL", exact: true }).click();
   await expect(page.getByLabel("Project SDL", { exact: true })).toContainText("type Project");

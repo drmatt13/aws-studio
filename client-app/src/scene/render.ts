@@ -14,7 +14,7 @@ import { NODE_CAPTION, NODE_DEPLOYMENT_TAG, SUBNET_LABEL, nodeCaptionPresentatio
 import { ICON_BADGE, type Face } from "./shapes";
 import { connectionMidpoint } from "./routing";
 import { pathBounds } from "./layout-geometry";
-import { connectionMark, type ConnectionMark } from "../connections";
+import { connectionMark, suppliesNothing, type ConnectionMark } from "../connections";
 import { chordOffsets, connectionHead, connectionMotion, cumulativeDistances, dashIntensity, FLOW, flowDashOffset, flowDistance, flowIntensity, pointAtDistance, polylineBetween } from "./flow";
 import { islandDrawOrder, islandSlabs, type BandSlab, type IslandSlab, type WallRun } from "./slabs";
 import { cornerBadges } from "./build";
@@ -46,6 +46,8 @@ export interface RenderState {
   readonly stage?: Stage;
   readonly dpr: number;
   readonly selected?: string;
+  /** The selected resource itself where `selected` is the building it folds into, such as an entry of an input group. */
+  readonly entry?: string;
   readonly hovered?: string;
   readonly hoveredEdge?: string;
   readonly hoveredIsland?: string;
@@ -158,6 +160,8 @@ interface PreparedArc {
   readonly midpoint: Point;
   /** A missing value or refused access on this wire. */
   readonly mark?: ConnectionMark;
+  /** A CDK environment wire whose file sets none of its inputs, and needs none of them. */
+  readonly idle: boolean;
   readonly bounds: Bounds;
   readonly color: Rgb;
   readonly offLens: boolean;
@@ -396,7 +400,7 @@ export class SceneRenderer {
       const { points, length } = scene.routes[edge.id]!;
       const path = toPolylinePath(points);
       const bounds = pathBounds(points);
-      arcs.set(edge, { points, distances: cumulativeDistances(points), path, length, bounds, midpoint: connectionMidpoint(points), mark: connectionMark(edge), color: this.look.wire.ink(edge.style.color), offLens: offLens(edge, nodeOf.get(edge.from), nodeOf.get(edge.to)) });
+      arcs.set(edge, { points, distances: cumulativeDistances(points), path, length, bounds, midpoint: connectionMidpoint(points), mark: connectionMark(edge), idle: suppliesNothing(edge), color: this.look.wire.ink(edge.style.color), offLens: offLens(edge, nodeOf.get(edge.from), nodeOf.get(edge.to)) });
     }
     const boxes = new Map<Standing, { minX: number; minY: number; maxX: number; maxY: number }>();
     for (const item of items) {
@@ -1189,6 +1193,11 @@ export class SceneRenderer {
     const { wire } = this.look;
     // A required connection with no value takes its marker's colour wherever it runs.
     const markColor = { error: hex(wire.marker.stroke.error), unset: hex(wire.marker.stroke.unset) };
+    // An idle supply shares the unset gray, without its marker. A selected entry's own wire answers for that entry.
+    const isIdle = (edge: SceneEdge, arc: PreparedArc) =>
+      state.entry && edge.to === state.selected ? suppliesNothing(edge, state.entry) : arc.idle;
+    const wireColor = (edge: SceneEdge, arc: PreparedArc, idle: boolean) =>
+      idle ? markColor.unset : arc.mark && edge.category === "inputs" ? markColor[arc.mark] : arc.color;
     // Include arrowheads, flow, glow and fixed-size error markers at every zoom.
     const { camera, viewport } = state;
     const captionTargets = state.selected && nodeCaptionPresentation(camera.zoom).detail < 1
@@ -1224,8 +1233,7 @@ export class SceneRenderer {
         lit.push({ edge, strength: active ? 1 : hover, resting });
         continue;
       }
-      const color = arc.mark && edge.category === "inputs" ? markColor[arc.mark] : arc.color;
-      context.strokeStyle = rgba(color, resting);
+      context.strokeStyle = rgba(wireColor(edge, arc, isIdle(edge, arc)), resting);
       context.lineWidth = 1.2 * pixel;
       context.setLineDash(edge.style.dashed ? [4 * pixel, 4 * pixel] : []);
       context.stroke(arc.path);
@@ -1236,15 +1244,16 @@ export class SceneRenderer {
     const flows: { arc: PreparedArc; color: Rgb; strength: number; anchor: "source" | "target"; dashed: boolean; stop: number }[] = [];
     for (const { edge, strength, resting } of lit) {
       const arc = prepared.arcs.get(edge)!;
-      const color = arc.mark && edge.category === "inputs" ? markColor[arc.mark] : arc.color;
-      const moving = state.motion && state.focus.kind !== "search" && !arc.mark;
+      const idle = isIdle(edge, arc);
+      const color = wireColor(edge, arc, idle);
+      const moving = state.motion && state.focus.kind !== "search" && !arc.mark && !idle;
       const dashed = moving && connectionMotion(edge.style) === "dashes";
       // Flow is measured from the selected node, so every connection entering or leaving it moves in unison
       // there; otherwise from where it lands.
       const anchor = state.selected === edge.from ? "source" : "target";
       // A flowing connection's own stroke is the pipe; the light flowing through it carries the emphasis.
-      const peak = moving ? wire.flow.conduit : 0.95;
-      context.shadowColor = rgba(color, wire.glow * strength);
+      const peak = idle ? EDGE_ALPHA.idle : moving ? wire.flow.conduit : 0.95;
+      context.shadowColor = rgba(color, idle ? 0 : wire.glow * strength);
       context.shadowBlur = 10 * strength;
       context.strokeStyle = rgba(color, resting + (peak - resting) * strength);
       context.lineWidth = (1.2 + strength) * pixel;
@@ -1277,7 +1286,7 @@ export class SceneRenderer {
       context.globalAlpha = strength;
       // One notched shape with softened corners; its glow is tighter than the wire's, so the head stays crisp.
       context.shadowBlur = 6 * strength;
-      context.fillStyle = context.strokeStyle = rgba(color, 0.95);
+      context.fillStyle = context.strokeStyle = rgba(color, idle ? peak : 0.95);
       context.lineWidth = 0.6 * pixel;
       context.lineJoin = "round";
       context.beginPath();

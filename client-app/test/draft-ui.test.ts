@@ -7,7 +7,7 @@ import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import { createElement as h } from "react";
 import type { BatchPlanResponse, CommentReviewOptions, DraftEdit, SnapshotResponse } from "../shared/api";
 import type { ModelEdge, Snapshot } from "../shared/model";
-import { CDK_ENVIRONMENT_ID, type DeploymentInputFileEdits } from "../shared/deployment-inputs";
+import { CDK_ENVIRONMENT_ID, DECLARED_REQUIRED, type DeploymentInputFileEdits } from "../shared/deployment-inputs";
 import type { ResourceIntent } from "../shared/resources";
 import { SnapshotBuilder } from "../server/snapshot";
 import { connectionDescriptionId } from "../shared/descriptions";
@@ -1267,15 +1267,52 @@ test("blank local values show the effective default and constrained values offer
   const local = ui.screen.getByRole("region", { name: "Local value" });
   assert.ok(ui.within(local).getByText("Using default"));
   assert.equal((field as HTMLSelectElement).selectedOptions[0]?.textContent, "Use default · bedrock");
-  assert.ok(!local.textContent?.includes("Default: bedrock"), "the empty select already states the default it uses");
+  assert.ok(!local.textContent?.includes("default bedrock"), "the empty select already states the default it uses");
+  assert.ok(local.textContent?.includes("Not set in cdk-app/.env.dev"), "and the file it would be written to does not set it");
   ui.fireEvent.change(field, { target: { value: "openai" } });
   assert.match(count(), /1 unsaved change/);
-  assert.ok(local.textContent?.includes("Default: bedrock"), "a chosen value keeps the default it replaces in view");
+  assert.ok(local.textContent?.includes("Overrides default bedrock"), "a chosen value keeps the default it replaces in view");
   ui.fireEvent.click(ui.screen.getByRole("button", { name: "Use default" }));
   assert.equal((field as HTMLSelectElement).value, "");
   assert.ok(!ui.screen.queryByLabelText("Pending inspector changes"));
   ui.fireEvent.click(ui.screen.getByRole("checkbox", { name: "Required in development" }));
   assert.equal((field as HTMLSelectElement).disabled, true, "configuration and local file values review separately");
+});
+
+test("a local value names what supplies it, the file or the default, and says each fact once", async () => {
+  const source = baseline.models.dev.resources.find((item) => item.kind === "input" && item.fromEnv && !item.values && !item.frameworkInput)!;
+  const show = async (line: { configured: boolean; value?: string }, change: Partial<typeof source> = {}, reasons: readonly string[] = [DECLARED_REQUIRED]) => {
+    ui.cleanup();
+    const status = line.value ? "configured" as const : "default" as const;
+    persisted = { ...baseline, models: { ...baseline.models, dev: { ...baseline.models.dev, resources: baseline.models.dev.resources.map((item) => item.id === source.id
+      ? { ...item, absent: false, default: "fallback@example.com", ...change,
+        inputRequirement: { resource: item.id, name: item.fromEnv!, mode: "dev" as const, file: "cdk-app/.env.dev", required: true, status, reasons } } : item) } } };
+    mock.method(apiModule.api, "resourceDetails", async () => ({ file: "cdk-app/.env.dev", inputFile: { exists: true, hash: "layer-hash" }, ...line }));
+    await mount(source.id);
+    await ui.screen.findByLabelText(`Value for ${source.fromEnv}`);
+    const local = ui.screen.getByRole("region", { name: "Local value" });
+    const slot = (name: string) => local.querySelector(`[data-slot=${name}]`)?.textContent ?? "";
+    return { local, status: slot("local-input-status"), help: slot("local-input-help") };
+  };
+  const unset = await show({ configured: false });
+  assert.ok(unset.status.startsWith("Default · fallback@example.com"));
+  assert.equal(unset.help, "Not set in cdk-app/.env.dev");
+  assert.ok(!unset.local.textContent!.includes(source.fromEnv!), "the variable is named by the field above");
+  assert.ok(!unset.local.textContent!.includes("Required input"), "Input behavior already says it is required");
+  assert.equal((await show({ configured: true, value: "" })).help, "Blank in cdk-app/.env.dev");
+
+  const written = await show({ configured: true, value: "someone@example.com" });
+  assert.ok(written.status.startsWith("Set in cdk-app/.env.dev"));
+  assert.equal(written.help, "Overrides default fallback@example.com");
+  assert.ok(ui.within(written.local).getByRole("button", { name: "Use default" }));
+  assert.ok(ui.within(written.local).getAllByRole("button", { name: "cdk-app/.env.dev" }).length, "the file opens in CDK environment");
+
+  const bare = await show({ configured: false }, { default: undefined });
+  assert.ok(bare.status.startsWith("Not set in cdk-app/.env.dev"));
+
+  const needed = await show({ configured: true, value: "someone@example.com" }, {}, [DECLARED_REQUIRED, "Required by consumer."]);
+  assert.ok(needed.help.includes("Required by consumer."), "a workload's own requirement is not on the Required checkbox");
+  assert.ok(!needed.help.includes(DECLARED_REQUIRED));
 });
 
 test("inline secrets stay masked and local value read errors can be retried", async () => {

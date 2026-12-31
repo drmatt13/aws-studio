@@ -18,7 +18,7 @@ for (const width of [1440, 390]) test(`input source and creator switches preserv
   const review = inspector.getByRole("button", { name: "Review Changes", exact: true });
   await expect(source).toHaveAttribute("aria-checked", "false");
   await expect(inspector.getByRole("region", { name: "Local value", exact: true })).toHaveCount(0);
-  await expect(inspector.getByText(/Saves to cdk-app/)).toHaveCount(0);
+  await expect(inspector.getByText(/et in cdk-app|Blank in cdk-app/)).toHaveCount(0);
   await expect(inspector.getByRole("textbox", { name: "Environment variable", exact: true })).toHaveCount(0);
   expect(studio.requests.filter(request => request.path.startsWith("/api/resources/details"))).toHaveLength(0);
   await inspector.getByRole("textbox", { name: "Value in development", exact: true }).fill("");

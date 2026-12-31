@@ -1,6 +1,7 @@
 import { CDK_ENVIRONMENT_ID, FRAMEWORK_INPUT_GROUPS } from "../shared/deployment-inputs";
 import type { Mode, ModeModel, ModelEdge, Snapshot } from "../shared/model";
 import { availabilityBadge, connectionDisabledEndpoints, type Availability, type DeploymentBadgeKind } from "./deployment";
+import { withinGroup } from "./input-groups";
 import { CATEGORY_LABEL, edgeCategory, indexModel, type EdgeCategory, type ModelIndex } from "./lookup";
 
 export function edgeAvailability(edge: ModelEdge, models: Snapshot["models"], indexes?: Readonly<Record<Mode, ModelIndex>>): Availability {
@@ -143,6 +144,20 @@ export const connectionMark = (connection: Pick<ConnectionGroup, "members" | "mo
 };
 
 export const missingConnectionInput = (connection: Pick<ConnectionGroup, "members" | "mode">): boolean => !!connectionMark(connection);
+
+/**
+ * Whether a CDK environment wire carries nothing and nothing is wrong: its file sets none of these
+ * inputs, and defaults or their being optional cover them. The map draws it gray and still. `entry`
+ * is the selected input, which answers for itself; its group moves while the file sets any entry.
+ */
+export function suppliesNothing(connection: Pick<ConnectionGroup, "members" | "mode">, entry?: string): boolean {
+  if (missingConnectionInput(connection)) return false;
+  const own = connection.mode && connection.members.some(member => member.models[connection.mode!]);
+  const edges = connection.members.flatMap(member => (own ? member.models[connection.mode!] : member.edge) ?? []);
+  const selected = entry ? edges.filter(edge => withinGroup(entry, edge.to)) : [];
+  return (selected.length ? selected : edges).every(edge => edge.relation === "supplies" &&
+    (edge.inputRequirement?.status === "default" || edge.inputRequirement?.status === "optional"));
+}
 
 export function connectionLabel(connection: ConnectionGroup): string {
   return [connection.members.length > 1 ? String(connection.members.length) : undefined,

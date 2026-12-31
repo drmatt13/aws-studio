@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { JobView, LocalRunView, StatusView, StackView } from "../shared/deploy";
 import { localRuntimeActive, mergeLocalRuntime, runtimePollInterval, runtimePresentation, runtimeStartEligibility, runtimeStepCaption, runtimeVisible } from "../src/deploy/local-runtime-state";
 import { databaseStartupFailed, LOCAL_DATABASE_PREPARATION_STEP, LOCAL_DATABASE_VERIFICATION_STEP, LOCAL_START_STEPS, LOCAL_STOP_STEPS } from "../shared/operations";
-import { composeStartupProblem, databaseStartupProblem } from "../../packages/aws-studio/cli/local-startup-diagnostics.mjs";
+import { composeStartupProblem, databaseStartupProblem } from "aws-studio/cli/local-startup-diagnostics.mjs";
 
 const destination = { deployment: "example-dev", profile: "dev", account: "123456789012", region: "us-east-1" };
 const local: LocalRunView = {

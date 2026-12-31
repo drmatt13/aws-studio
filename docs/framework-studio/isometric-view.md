@@ -613,7 +613,9 @@ been removed; the renderer has one visual style.
      category style.
 
    A missing required input is red, with an X marker. The CDK environment's own supply wire is
-   gray instead: it leads back to where the value can be set. Its separate permission connection
+   gray instead: it leads back to where the value can be set. Where the file sets nothing and
+   nothing needs it to, because defaults or optional inputs cover the gap, that wire is gray,
+   faded and still with no marker. Its separate permission connection
    keeps the source icon's colour and solid style.
    Declared, derived and source-discovered edges have equal strength in the same visual state.
    Hovers retain concise purpose details and an optional IAM action/helper note, without

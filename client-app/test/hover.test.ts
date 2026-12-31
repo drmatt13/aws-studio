@@ -136,8 +136,10 @@ test("a stack missing from the CDK app is explained by its issue, not repeated a
   assert.deepEqual(resourceIssues(stack).map(issue => [issue.severity, issue.title]), [["warning", "Not created in application.ts"]]);
   assert.deepEqual(resourceIssues(stack)[0]!.details, [
     "stacks.referenceExamples declares ReferenceExampleStack, but cdk-app/lib/application.ts never creates it, so it is not synthesized or deployed.",
+  ], "names the catalog entry, the class and the file");
+  assert.equal(resourceIssues(stack)[0]!.remedy,
     "In that file, add new ReferenceExampleStack(app, stackId(\"ReferenceExampleStack\"), { env: stackEnv }) under \"Your application stacks go here\".",
-  ], "names the catalog entry, the class, the file and the line to add");
+    "names the line to add");
 });
 
 test("the combined CDK environment names both files from either physical selection", () => {

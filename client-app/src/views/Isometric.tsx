@@ -382,6 +382,7 @@ export function Isometric() {
     /** The map's span with any side panel, so the atmosphere stays still with it. */
     stage: { left: 0, width: 1 } as Stage,
     selected: visibleSelected,
+    entry: selected,
     preview,
     inspectedSelection: visibleSelected,
     hovered: undefined as string | undefined,
@@ -410,6 +411,7 @@ export function Isometric() {
   }
   live.current.scene = scene;
   live.current.selected = visibleSelected;
+  live.current.entry = selected;
   live.current.preview = preview;
   live.current.motion = motion;
   live.current.theme = theme;
@@ -441,6 +443,7 @@ export function Isometric() {
       stage: state.stage,
       dpr: window.devicePixelRatio || 1,
       ...(renderSelected ? { selected: renderSelected } : {}),
+      ...(state.entry && !state.preview ? { entry: state.entry } : {}),
       ...(state.hovered ? { hovered: state.hovered } : {}),
       ...(state.hoveredEdge ? { hoveredEdge: state.hoveredEdge } : {}),
       ...(state.hoveredIsland ? { hoveredIsland: state.hoveredIsland } : {}),

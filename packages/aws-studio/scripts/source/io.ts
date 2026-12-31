@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, chownSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { withSourceWriteSync } from "./source-gate";
-import { applyWindowsSecurityDescriptor, assertWindowsOwnedPath, captureWindowsSecurityDescriptor } from "../../cli/windows-security";
+import { applyWindowsSecurityDescriptor, assertWindowsOwnedPath, captureWindowsSecurityDescriptor, replaceOpenWindowsFile } from "../../cli/windows-security";
 import { writePrivateFileSync } from "../../cli/private-files";
 import { EditError } from "./errors";
 export { EditError } from "./errors";
@@ -78,8 +78,10 @@ function writeAtomicallyOwned(repositoryRoot: string, file: string, text: string
         renameSync(temporary, file);
         return;
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        // An editor or virus scanner holding the file open on Windows.
+        const { code, syscall } = error as NodeJS.ErrnoException;
+        // An editor or virus scanner holding the file open on Windows. Only a refused
+        // rename may be retried in place: the checks before it must have passed.
+        if (code === "EPERM" && syscall === "rename" && replaceOpenWindowsFile(temporary, file, `${temporary}.original`)) return;
         if (attempt >= 9 || !["EPERM", "EBUSY", "EACCES"].includes(code ?? "")) throw error;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
       }

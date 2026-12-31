@@ -297,7 +297,11 @@ consistently across relationship types; provenance never reduces their visibilit
 Missing inputs keep an X marker on their wire, coloured by `connectionMark` in `src/connections.ts`.
 Whatever fails without the value, workloads and client mappings alike, is red. The CDK
 environment's own supply wire is gray (`UNSET_COLOR`): it is the way back to where the value
-can be set, not another failure. The words are the same from either side. A hover card says what
+can be set, not another failure. A supply wire whose file sets none of its inputs, where defaults
+or their being optional cover every one, has no marker and is no error: `suppliesNothing` keeps it
+gray, faded (`EDGE_ALPHA.idle`) and still even when selected. A group's wire moves while the file sets
+any of its entries; with one entry selected, the wire answers for that entry (`RenderState.entry`).
+The words are the same from either side. A hover card says what
 is wrong in red, then what to do in yellow; an issue's `remedy` in `src/issues.ts` carries that
 second part, and `supplyRemedy` names both places that can set a value. The inspector notice shows
 the same words in one colour, with a lone missing value's two actions under it. Their hover card puts

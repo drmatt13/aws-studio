@@ -16,8 +16,8 @@ for (const width of [320, 800, 1440]) {
     await page.screenshot({ path: info.outputPath(`creation-chooser-${width}.png`) });
     await chooser.getByRole("button", { name: "Function", exact: true }).focus();
     await page.keyboard.press("End");
-    await expect(chooser.getByRole("button", { name: "Authentication provider", exact: true })).toBeFocused();
-    await expect(chooser.getByRole("button", { name: "Authentication provider", exact: true })).toBeInViewport();
+    await expect(chooser.getByRole("button", { name: "Input parameter or secret", exact: true })).toBeFocused();
+    await expect(chooser.getByRole("button", { name: "Input parameter or secret", exact: true })).toBeInViewport();
     await page.keyboard.press("Escape");
     await expect(add).toBeFocused();
     await page.getByRole("button", { name: "Resources", exact: true }).click();

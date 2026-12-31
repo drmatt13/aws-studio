@@ -68,6 +68,18 @@ test("source replacement preserves a native Windows DACL through apply and rollb
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
+test("source replacement succeeds while another handle keeps the original open", () => {
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "studio-source-open-")), file = path.join(root, "framework.config.ts");
+  let held: number | undefined;
+  try {
+    writeFileSync(file, "original\n");
+    held = fs.openSync(file, "r");
+    writeSourceChange(root, file, "original\n", "reviewed\n");
+    assert.equal(readFileSync(file, "utf8"), "reviewed\n");
+    assert.equal(readFileSync(held, "utf8"), "original\n", "an existing reader keeps the complete old file");
+  } finally { if (held !== undefined) fs.closeSync(held); rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});
+
 test("source replacement preserves a concurrent edit made while preparing its temporary file", context => {
   const root = mkdtempSync(path.join(realpathSync(tmpdir()), "studio-source-race-")), file = path.join(root, "framework.config.ts");
   writeFileSync(file, "original\n");

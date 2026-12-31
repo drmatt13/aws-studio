@@ -166,7 +166,11 @@ selected options reserve their arrow space and truncate within the control.
 Container queries apply the same behavior to a narrow inspector beside a wide map.
 Local values use `InspectorSection`, including its 20 px gutters and separator in
 loading, missing-file, error and editable states. Keep the environment caption in the
-heading, then group the variable name and destination above the status and value control.
+heading. The status line above the control names what supplies the value: **Set in** the file,
+**Default ·** its value, or **Not set in** the file. The line below it says the other half: the default
+a written value overrides, or that the file leaves the value blank or unset. The variable is named by
+the field or header above, and Required by its checkbox, so neither repeats here; only a workload's
+own requirement does.
 Input behavior gives each environment one card, using its environment tint,
 icon and dotted absent edge (`environmentCardClasses`, `EnvironmentName`): Present, Required
 and the default or value sit together under Development or Production, and checkboxes take
@@ -575,8 +579,8 @@ The rhythm, action and control rules below come from that audit.
   column. Workload access rows name the consumer's kind beside it.
 - A connection heading follows the hover rule against repeating its From/To. Bundle rows
   omit a shared action, and an expanded member lists only the endpoint that differs.
-- Environment-linked local values state each fact once: the status line covers Empty and Not set, and an empty
-  value select already reads **Use default · value**, so no help line repeats either.
+- Environment-linked local values state each fact once: an empty value select already reads
+  **Use default · value**, so its status line says only **Using default**.
 - Input settings begin with their **Input behavior** group rather than a generic heading.
   Form-group legends sit inside their group, below its rule.
 - Suggestion fields (`input[list]`) show the shared select chevron in its usual place.

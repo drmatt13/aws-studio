@@ -53,6 +53,9 @@ runtime supplies it without an npm native extension. A crash discards uncommitte
 retains committed evidence and adds a restart gap. Parent queues are bounded and retry
 after writer failure. Producer IDs and sequence checkpoints deduplicate transport retries.
 Private-file helpers enforce POSIX ownership/modes and Windows ACL protections.
+On Windows, publishing a manifest replaces a copy that a reader or scanner has open in the
+same way as [source replacement](../aws-studio-knowledge/studio/editing.md), and waits at
+most five seconds for an exclusive lock before it fails.
 Native Linux uses the host user's numeric UID for the writer. Docker Desktop maps host
 ownership into its VM; a verified Desktop daemon and private root-owned mount use the
 VM's root UID instead. Host acceptance checks verify that files remain owned by the

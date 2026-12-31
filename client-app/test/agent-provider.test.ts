@@ -5,6 +5,7 @@ import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdi
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { codexArguments, executionPolicy, providerEnvironment, tomlValue } from "../server/agent-runtime/policy";
 import { JsonLinesProcess } from "../server/agent-runtime/providers/transport";
 import { readSourceManifest } from "aws-studio/source/workspace";
@@ -516,11 +517,18 @@ test("durable-consumer failure stops provider and suppresses later events", asyn
   assert.equal(calls, 1); assert.match(child.error()!.message, /disk full/);
 });
 
-test("failed consumers drain buffered stdout so cancellation can observe process close", { timeout: 5000 }, async t => {
-  const { cwd } = fixture(t); let calls = 0;
+test("failed consumers drain buffered stdout so cancellation can observe process close", { timeout: 60_000 }, async t => {
+  const { cwd } = fixture(t); let calls = 0, failed = () => {};
+  const consumerFailed = new Promise<void>(resolve => { failed = resolve; });
   const child = new JsonLinesProcess(process.execPath, ["-e", "process.stdout.write('{}\\n'.repeat(100000));process.stdin.resume()"], cwd, process.env,
-    async () => { calls++; throw new Error("consumer cancelled"); }, async () => {});
-  await child.closed;
+    async () => { calls++; failed(); throw new Error("consumer cancelled"); }, async () => {});
+  // Starting the Windows process supervisor compiles its native helper, which takes
+  // seconds on a busy machine. The five-second limit is for the drain that follows.
+  await Promise.race([consumerFailed, child.closed]);
+  const expired = new AbortController();
+  const late = delay(5000, "still open", { signal: expired.signal }).catch(() => "closed");
+  assert.notEqual(await Promise.race([child.closed, late]), "still open", "the process closes promptly once its consumer fails");
+  expired.abort();
   assert.equal(calls, 1); assert.match(child.error()!.message, /consumer cancelled/);
 });
 

@@ -110,8 +110,10 @@ export function connectionStyle(
  * view leaves out and brightens what it brings in, and every connection keeps the same ratio between the two.
  * Provenance describes how a relationship was discovered, not its visual importance: declared, derived and
  * source-discovered connections all use the same resting strength.
+ *
+ * `idle` is as bright as a CDK environment wire that supplies nothing gets, even selected or hovered.
  */
-export const EDGE_ALPHA = { resting: 0.3, outOfLens: 0.25 } as const;
+export const EDGE_ALPHA = { resting: 0.3, outOfLens: 0.25, idle: 0.5 } as const;
 
 /** Hover responds faster than captions; environment and selection changes stay immediate. */
 export const EDGE_HOVER_DURATION = 0.05;
