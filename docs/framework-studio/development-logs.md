@@ -178,6 +178,9 @@ the newer rows outside the window. Loading can continue past 1,000 total fetched
 A retained reading row stays anchored; **Follow logs** returns to the latest tail and resumes
 polling, while **Refresh logs** returns to a paused latest snapshot. Full occurred/observed
 timestamps remain available in event details, with the full source timestamp on hover.
+The map's [Custom Resource run](isometric-view.md#custom-resource-tests) reads the same
+`/entries` route for one function: at most its latest 200 records, once a second while the run
+is pending and its card is open, then until the final record arrives or five seconds pass.
 Closed disclosures do not poll. Repeated cache-gap messages are summarized, with the
 bounded marker history available in an expandable disclosure. Production never mounts
 the development reader.

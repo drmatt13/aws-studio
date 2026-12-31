@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { ArrowDown, ArrowUp, GripVertical, X } from "lucide-react";
 import { CUSTOM_RESOURCE_OPERATIONS } from "aws-studio/config";
+import type { CustomResourceRunLog } from "../../../shared/custom-resource-output";
 import type { CustomResourceRunOperation, CustomResourceRunRequest, CustomResourceRunResult } from "../../../shared/custom-resources";
 import { ApiError, call } from "../../http";
 import { iconUrl } from "../../icons";
@@ -10,6 +11,7 @@ import { IconButton } from "../../ui/IconButton";
 import { wrapPopoverTab } from "../../ui/Popover";
 import { popoverTitleClasses } from "../../ui/Surface";
 import { EntityIcon } from "../EntityIcon";
+import { CustomResourceRunOutput, readCustomResourceRunStart } from "./CustomResourceOutput";
 import { mapDockPopoverClasses, mapFloatingButtonClasses } from "../map-styles";
 
 const label = { create: "Create", modify: "Modify", delete: "Delete", invoke: "Run" };
@@ -23,7 +25,7 @@ export interface CustomResourceTestTarget {
   readonly manual?: boolean;
 }
 
-type Run = { scope?: string; revision: string } & (
+type Run = { scope?: string; revision: string; /** Kept for a run of one function, whose logs show below its result. */ log?: CustomResourceRunLog } & (
   | { operation: CustomResourceRunOperation }
   | { result: CustomResourceRunResult }
   | { error: string }
@@ -36,18 +38,24 @@ export function useCustomResourceRun(revision: string, defaultOrder: readonly st
   async function start(operation: CustomResourceRunOperation, targets: readonly string[], scope?: string) {
     if (busy.current || !targets.length) return;
     busy.current = true;
-    setRun({ scope, revision, operation });
+    let log: CustomResourceRunLog | undefined = targets.length === 1 ? { target: targets[0]!, startedAt: Date.now() } : undefined;
+    const settle = (operationId?: string) => log && { ...log, operationId, settledAt: Date.now() };
+    setRun({ scope, revision, log, operation });
     const isDefault = operation !== "invoke" && targets.length === defaultOrder.length && targets.every((id, index) => id === defaultOrder[index]);
     try {
+      if (log) {
+        log = { ...log, start: await readCustomResourceRunStart(log.target) };
+        setRun({ scope, revision, log, operation });
+      }
       const request: CustomResourceRunRequest = { mode: "dev", operation, revision, ...(!isDefault && { targets }) };
       const result = await call<CustomResourceRunResult | { readonly error: string }>("/custom-resources/run", request);
       // After half a minute the response has already started, so a late failure can only arrive in its body.
       if ("error" in result) throw new Error(result.error);
-      setRun({ scope, revision, result });
+      setRun({ scope, revision, log: settle(result.operationId), result });
     } catch (problem) {
       const oldStudio = !isDefault && problem instanceof ApiError && problem.status === 400 &&
         problem.message === "Choose Create, Modify, or Delete in Development declaration mode.";
-      setRun({ scope, revision, error: oldStudio ? "Restart Studio, then try again."
+      setRun({ scope, revision, log: settle(), error: oldStudio ? "Restart Studio, then try again."
         : problem instanceof Error ? problem.message : "Could not test Custom Resources." });
     } finally {
       busy.current = false;
@@ -90,10 +98,12 @@ export function CustomResourceActions({ tests, targets, scope, first }: {
             <span className={cx("shrink-0", entry.status === "failed" && "text-map-error-text")}>{statusLabel[entry.status]}</span>
           </li>)}
         </ul>
-        {result.results.some(entry => entry.status === "failed") ? <p className="mt-2 mb-0 text-map-muted">See the function’s Development Logs for error details.</p> : null}
+        {!current?.log && result.results.some(entry => entry.status === "failed") ? <p className="mt-2 mb-0 text-map-muted">See the function’s Development Logs for error details.</p> : null}
       </> : null}
     </div>
     {error ? <p role="alert" className="mt-3 mb-0 text-caption text-map-error-text wrap-anywhere">{error}</p> : null}
+    {current?.log ? <CustomResourceRunOutput key={current.log.startedAt} className="mt-2" run={current.log} refused={!!error}
+      name={targets.find(target => target.id === current.log!.target)?.name ?? current.log.target} /> : null}
   </>;
 }
 
@@ -118,11 +128,10 @@ export function CustomResourceRunOnce({ tests, target, first, children }: {
         onClick={() => { if (target.local) void tests.start("invoke", [target.id], target.id); }}>Run</Button>
     </div>
     <div role="status">
-      {pending ? "Running…" : status ? <span className={cx(status === "failed" && "text-map-error-text")}>
-        {statusLabel[status]}{status === "failed" ? ". See the function’s Development Logs for details." : null}
-      </span> : null}
+      {pending ? "Running…" : status ? <span className={cx(status === "failed" && "text-map-error-text")}>{statusLabel[status]}</span> : null}
     </div>
     {error ? <p role="alert" className="m-0 text-map-error-text wrap-anywhere">{error}</p> : null}
+    {current?.log ? <CustomResourceRunOutput key={current.log.startedAt} className="mt-1" run={current.log} refused={!!error} name={target.name} /> : null}
   </div>;
 }
 

@@ -36,6 +36,11 @@ export function developmentDuration(
     ? event.durationMs
     : undefined;
 }
+export function developmentDurationText(milliseconds: number): string {
+  return milliseconds >= 1000
+    ? `${(milliseconds / 1000).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} s`
+    : `${Math.round(milliseconds)} ms`;
+}
 export function developmentHttpStatusSource(
   event: DevelopmentLogEvent,
 ): "handler-result" | "integration-returned" | "gateway-response" | undefined {

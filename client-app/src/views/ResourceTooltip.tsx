@@ -8,6 +8,7 @@ const GAP = 12;
 
 export interface TooltipViewport { readonly left: number; readonly top: number; readonly width: number; readonly height: number }
 export interface TooltipSize { readonly width: number; readonly height: number }
+export type TooltipSide = "above" | "below";
 export interface TooltipPlacement { readonly left: number; readonly top: number; readonly maxWidth: number; readonly maxHeight: number }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)));
@@ -36,15 +37,26 @@ export function canvasTooltipViewport(host: Pick<DOMRect, "left" | "top" | "widt
   return { left, top, width: right - left, height: bottom - top };
 }
 
-/** The map uses the same measured bounds as list previews, without guessing the card's height. */
-export function pointerTooltipPlacement(point: { readonly x: number; readonly y: number }, card: TooltipSize, viewport: TooltipViewport): TooltipPlacement {
+/** Below the pointer when the card fits there. */
+export function pointerTooltipSide(point: { readonly y: number }, card: TooltipSize, viewport: TooltipViewport): TooltipSide {
+  const bounds = tooltipBounds(viewport);
+  return point.y + GAP + Math.min(card.height, bounds.height) <= bounds.bottom ? "below" : "above";
+}
+
+/**
+ * The map uses the same measured bounds as list previews, without guessing the card's height.
+ * An open card passes the side it already has: content that arrives later, such as a run's logs,
+ * must extend the card over its old area. Changing sides would take it out from under the pointer and close it.
+ */
+export function pointerTooltipPlacement(point: { readonly x: number; readonly y: number }, card: TooltipSize, viewport: TooltipViewport,
+  side = pointerTooltipSide(point, card, viewport)): TooltipPlacement {
   const bounds = tooltipBounds(viewport);
   const width = Math.min(card.width, bounds.width), height = Math.min(card.height, bounds.height);
   const right = point.x + GAP, left = point.x - GAP - width;
   const below = point.y + GAP, above = point.y - GAP - height;
   return {
     left: clamp(right + width <= bounds.right ? right : left, bounds.left, bounds.right - width),
-    top: clamp(below + height <= bounds.bottom ? below : above, bounds.top, bounds.bottom - height),
+    top: clamp(side === "below" ? below : above, bounds.top, bounds.bottom - height),
     maxWidth: bounds.width,
     maxHeight: bounds.height,
   };
@@ -80,6 +92,7 @@ export function CanvasTooltip(props: {
   readonly children: ReactNode;
 }) {
   const card = useRef<HTMLDivElement>(null);
+  const side = useRef<TooltipSide>(undefined);
   const latest = useRef(props);
   latest.current = props;
   const [placement, setPlacement] = useState<TooltipPlacement>();
@@ -94,7 +107,9 @@ export function CanvasTooltip(props: {
       width: rect.width || latest.current.viewport.width,
       height: rect.height || latest.current.viewport.height,
     }, { left: visual?.offsetLeft ?? 0, top: visual?.offsetTop ?? 0, width: visual?.width ?? window.innerWidth, height: visual?.height ?? window.innerHeight });
-    const next = pointerTooltipPlacement(latest.current.point, tooltipContentSize(element), viewport);
+    const { point } = latest.current, size = tooltipContentSize(element);
+    side.current ??= pointerTooltipSide(point, size, viewport);
+    const next = pointerTooltipPlacement(point, size, viewport, side.current);
     setPlacement(current => samePlacement(current, next) ? current : next);
   }, []);
   // React content changes may alter scrollHeight while the constrained border box stays the same.

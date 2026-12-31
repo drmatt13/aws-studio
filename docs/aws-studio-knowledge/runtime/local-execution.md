@@ -332,7 +332,11 @@ function, and Create, Modify and Delete never reach one.
 A run may take up to its function's 15-minute limit. The runner and Studio both send whitespace every
 30 seconds ([long-json-response.ts](../../../packages/aws-studio/src/local/long-json-response.ts)),
 because Node's `fetch` and browsers give up on a silent response after about five minutes.
-Handler errors and output follow the existing Development Logs path.
+Handler errors and output follow the existing Development Logs path. The map shows them below a
+run of one function ([custom-resource-output.ts](../../../client-app/shared/custom-resource-output.ts)).
+The runner returns its operation ID, which is also the trace ID of the run's records, only at the end.
+Until then Studio follows the newest invocation recorded after the log position it read just before
+the run. It never delays a run by more than a second for that read, and needs no newer runner.
 
 Task output privacy is owned by its existing run record and a boolean scoped-container
 label. A runner restart can preserve that policy without storing payloads in metadata.

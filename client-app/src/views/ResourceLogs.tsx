@@ -16,6 +16,7 @@ import {
   groupDevelopmentLogOperations,
   type DevelopmentLogOperation,
 } from "../../shared/development-log-operations";
+import { developmentDurationText } from "../../shared/development-log-outcomes";
 import { developmentLogsApi } from "../development-logs";
 import { useStudio } from "../studio";
 import { Button } from "../ui/Button";
@@ -517,9 +518,7 @@ const OperationEntry = memo(function OperationEntry({
   const duration =
     summary.durationMs === undefined
       ? undefined
-      : summary.durationMs >= 1000
-        ? `${(summary.durationMs / 1000).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} s`
-        : `${Math.round(summary.durationMs)} ms`;
+      : developmentDurationText(summary.durationMs);
   const tone =
     summary.tone === "error"
       ? "text-refuse"
